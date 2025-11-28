@@ -1,0 +1,4 @@
+NEODB_URI=bolt://neo4j:7687
+NEODB_USER=neo4j
+NEODB_PASSWORD=password123
+DB_VENDOR=neo4j
