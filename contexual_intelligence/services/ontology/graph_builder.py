@@ -11,8 +11,18 @@ from services.matter.matter_service import MatterService
 from services.matter.document_service import DocumentService
 from services.extraction.decision_atom_extractor import DecisionAtomExtractor
 from services.extraction.template_extractor import TemplateExtractor
+from services.extraction.obligation_extractor import ObligationExtractor
+from services.extraction.legal_concept_extractor import LegalConceptExtractor
+from services.extraction.advanced_node_extractor import AdvancedNodeExtractor
+from services.extraction.critical_node_extractor import CriticalNodeExtractor
 from services.ontology.ontology_template import OntologyTemplateManager
 from services.ingestion.clause_segmentation import ClauseSegmentationService
+from services.ontology.hybrid_graph_builder import HybridGraphBuilder
+from services.ontology.node_promotion_service import NodePromotionService
+from services.ontology.party_relationship_enhancer import PartyRelationshipEnhancer
+from services.ontology.spa_relationship_service import SPARelationshipService
+from services.ontology.obligation_set_creator import ObligationSetCreator
+from services.ontology.ontology_obligation_creator import OntologyObligationCreator
 from config.schemas import Document, Clause, DecisionAtom
 from config.ontology_schema import (
     NodeType, EdgeType,
@@ -67,6 +77,34 @@ class AutonomousGraphBuilder:
         self.clause_segmentation = clause_segmentation or ClauseSegmentationService()
         self.template_extractor = template_extractor or TemplateExtractor()
         self.template_manager = template_manager or OntologyTemplateManager()
+        
+        # NEW: Obligation and Legal Concept extractors
+        self.obligation_extractor = ObligationExtractor()
+        self.legal_concept_extractor = LegalConceptExtractor()
+        
+        # NEW: Advanced node extractor for missing node types
+        self.advanced_node_extractor = AdvancedNodeExtractor(neo4j_client=self.neo4j)
+        
+        # NEW: Critical node extractor for reference ontology matching
+        self.critical_node_extractor = CriticalNodeExtractor(neo4j_client=self.neo4j)
+        
+        # Hybrid graph builder for enhanced extraction
+        self.hybrid_builder = None  # Will be initialized when needed
+        
+        # Node promotion service for promoting DefinedTerms to specific types
+        self.node_promotion = NodePromotionService(neo4j_client=self.neo4j)
+        
+        # Party relationship enhancer for Seller/Buyer relationships
+        self.party_enhancer = PartyRelationshipEnhancer(neo4j_client=self.neo4j)
+        
+        # NEW: SPA-specific relationship service
+        self.spa_relationship_service = SPARelationshipService(neo4j_client=self.neo4j)
+        
+        # NEW: Ontology-level obligation creator
+        self.ontology_obligation_creator = OntologyObligationCreator(neo4j_client=self.neo4j)
+        
+        # NEW: ObligationSet creator
+        self.obligation_set_creator = ObligationSetCreator(neo4j_client=self.neo4j)
     
     def build_graph_from_document(
         self,
@@ -152,8 +190,11 @@ class AutonomousGraphBuilder:
             # Step 4: Create Clause nodes and extract Decision Atoms
             clause_nodes = []
             all_decision_atoms = []
+            all_extracted_nodes = []  # NEW: Collect ALL extracted nodes for hybrid enhancement
+            clauses_list = []  # Store clauses for hybrid enhancement
             
             for clause in clauses:
+                clauses_list.append(clause)
                 # Create Clause node in Neo4j
                 clause_props = {
                     "id": clause.id,
@@ -179,6 +220,15 @@ class AutonomousGraphBuilder:
                     summary["nodes_created"] += 1
                     summary["clauses_created"] += 1
                     
+                    # NEW: Add clause to extracted nodes collection
+                    all_extracted_nodes.append({
+                        "node_type": "Clause",
+                        "name": clause.title,
+                        "id": clause.id,
+                        "clause_id": clause.id,
+                        "properties": clause_props
+                    })
+                    
                     # Create DOCUMENT_HAS_CLAUSE edge
                     self.neo4j.create_relationship(
                         source_id=document.id,
@@ -200,6 +250,15 @@ class AutonomousGraphBuilder:
                                     definition=term.get('definition')
                                 )
                                 summary["edges_created"] += 1
+                                
+                                # NEW: Add term to extracted nodes collection
+                                all_extracted_nodes.append({
+                                    "node_type": "DefinedTerm",
+                                    "name": term.get('name', ''),
+                                    "definition": term.get('definition'),
+                                    "clause_id": clause.id,
+                                    "properties": term
+                                })
                             logger.debug(f"Extracted {len(terms)} terms from clause {clause.id}")
                     except Exception as e:
                         # Never fail on term extraction - continue
@@ -219,6 +278,17 @@ class AutonomousGraphBuilder:
                                 document_id=document.id,
                                 summary=summary
                             )
+                            
+                            # NEW: Add dynamic nodes to extracted nodes collection
+                            for dyn_node in dynamic_nodes:
+                                all_extracted_nodes.append({
+                                    "node_type": dyn_node.get("node_type", "Concept"),
+                                    "name": dyn_node.get("extract_name") or dyn_node.get("name") or "Unknown",
+                                    "id": dyn_node.get("id"),
+                                    "clause_id": clause.id,
+                                    "properties": dyn_node
+                                })
+                            
                             logger.debug(f"Created {created_count} dynamic nodes from clause {clause.id}")
                     except Exception as e:
                         # Never fail on dynamic extraction - continue
@@ -265,6 +335,20 @@ class AutonomousGraphBuilder:
                                 summary["nodes_created"] += 1
                                 summary["decision_atoms_created"] += 1
                                 
+                                # NEW: Add decision atom to extracted nodes collection
+                                all_extracted_nodes.append({
+                                    "node_type": "DecisionAtom",
+                                    "name": atom.name,
+                                    "id": atom.atom_id,
+                                    "atom_id": atom.atom_id,
+                                    "value": atom.value,
+                                    "properties": {
+                                        "value": atom.value,
+                                        "value_type": atom.value_type,
+                                        "confidence_score": atom.confidence_score
+                                    }
+                                })
+                                
                                 # Create CLAUSE_HAS_DECISION_ATOM edge
                                 self.neo4j.create_relationship(
                                     source_id=clause.id,
@@ -281,11 +365,291 @@ class AutonomousGraphBuilder:
                             # Never fail on individual atom creation - continue
                             logger.warning(f"Error creating DecisionAtom node for {atom.atom_id}, continuing: {e}")
                             continue
+                    
+                    # NEW: Extract Obligations from clause
+                    logger.debug(f"Extracting Obligations from clause: {clause.id}")
+                    try:
+                        obligations = self.obligation_extractor.extract_from_clause(
+                            clause=clause,
+                            document_id=document.id,
+                            matter_id=matter_id
+                        )
+                        
+                        for obligation in obligations:
+                            # Create Obligation node
+                            obl_node_id = self.neo4j.create_node(NodeType.OBLIGATION, obligation)
+                            
+                            if obl_node_id:
+                                summary["nodes_created"] += 1
+                                summary["obligations_created"] = summary.get("obligations_created", 0) + 1
+                                
+                                # Add to extracted nodes
+                                all_extracted_nodes.append({
+                                    "node_type": "Obligation",
+                                    "name": obligation.get("name"),
+                                    "id": obligation.get("id"),
+                                    "properties": obligation
+                                })
+                                
+                                # Create relationship from clause
+                                self.neo4j.create_relationship(
+                                    source_id=clause.id,
+                                    target_id=obligation.get("id"),
+                                    edge_type=EdgeType.RELATES_TO,
+                                    source_label=NodeType.CLAUSE,
+                                    target_label=NodeType.OBLIGATION
+                                )
+                                summary["edges_created"] += 1
+                                
+                                logger.debug(f"Created Obligation: {obligation.get('name')[:50]}")
+                    except Exception as e:
+                        logger.warning(f"Error extracting obligations from clause {clause.id}, continuing: {e}")
+                    
+                    # NEW: Extract Legal Concepts from clause
+                    logger.debug(f"Extracting Legal Concepts from clause: {clause.id}")
+                    try:
+                        legal_concepts = self.legal_concept_extractor.extract_from_clause(
+                            clause=clause,
+                            document_id=document.id,
+                            matter_id=matter_id
+                        )
+                        
+                        for concept in legal_concepts:
+                            # Create LegalConcept node
+                            concept_node_id = self.neo4j.create_node(NodeType.LEGAL_CONCEPT, concept)
+                            
+                            if concept_node_id:
+                                summary["nodes_created"] += 1
+                                summary["legal_concepts_created"] = summary.get("legal_concepts_created", 0) + 1
+                                
+                                # Add to extracted nodes
+                                all_extracted_nodes.append({
+                                    "node_type": "LegalConcept",
+                                    "name": concept.get("name"),
+                                    "id": concept.get("id"),
+                                    "properties": concept
+                                })
+                                
+                                # Create relationship from clause
+                                self.neo4j.create_relationship(
+                                    source_id=clause.id,
+                                    target_id=concept.get("id"),
+                                    edge_type=EdgeType.REFERENCED_IN,
+                                    source_label=NodeType.CLAUSE,
+                                    target_label=NodeType.LEGAL_CONCEPT
+                                )
+                                summary["edges_created"] += 1
+                                
+                                logger.debug(f"Created LegalConcept: {concept.get('name')}")
+                    except Exception as e:
+                        logger.warning(f"Error extracting legal concepts from clause {clause.id}, continuing: {e}")
             
             # Log summary - note that 0 Decision Atoms is normal and expected for some documents
-            logger.info(f"Graph building complete: {summary['nodes_created']} nodes, {summary['edges_created']} edges")
+            logger.info(f"Basic graph building complete: {summary['nodes_created']} nodes, {summary['edges_created']} edges")
             if summary['decision_atoms_created'] == 0:
                 logger.info(f"Note: No Decision Atoms extracted - this is normal. Different documents contain different Decision Atoms.")
+            
+            # NEW: Stage 4.5 - Node Promotion (promote DefinedTerms to Parties, EconomicTerms, etc.)
+            try:
+                logger.info("Starting node promotion stage...")
+                logger.info(f"Calling promote_all_nodes for document_id: {document.id}")
+                promotion_summary = self.node_promotion.promote_all_nodes(
+                    document_id=document.id,
+                    document_content=document.content
+                )
+                logger.info(f"Node promotion returned: {promotion_summary}")
+                
+                summary["nodes_promoted_to_party"] = promotion_summary.get("promoted_to_party", 0)
+                summary["nodes_promoted_to_economic"] = promotion_summary.get("promoted_to_economic_term", 0)
+                summary["nodes_promoted_to_event"] = promotion_summary.get("promoted_to_event", 0)
+                summary["total_promotions"] = promotion_summary.get("total_promotions", 0)
+                
+                logger.info(f"Node promotion complete: {summary['total_promotions']} promotions " +
+                          f"(Party: {summary['nodes_promoted_to_party']}, " +
+                          f"Economic: {summary['nodes_promoted_to_economic']}, " +
+                          f"Event: {summary['nodes_promoted_to_event']})")
+                
+                # Update extracted nodes collection with promoted nodes
+                if summary['total_promotions'] > 0:
+                    # Query newly promoted nodes
+                    promoted_query = """
+                    MATCH (n)
+                    WHERE n.document_id = $document_id 
+                      AND n.promoted_from IS NOT NULL
+                    RETURN n, labels(n) as node_types
+                    """
+                    promoted_nodes = self.neo4j.query(promoted_query, {"document_id": document.id})
+                    
+                    for record in promoted_nodes:
+                        node_data = dict(record.get("n", {}))
+                        node_types = record.get("node_types", [])
+                        all_extracted_nodes.append({
+                            "node_type": node_types[0] if node_types else "Unknown",
+                            "name": node_data.get("name", "Unknown"),
+                            "id": node_data.get("id"),
+                            "properties": node_data
+                        })
+            except Exception as e:
+                logger.warning(f"Node promotion failed (continuing): {e}")
+            
+            # NEW: Stage 4.6 - Advanced Node Extraction (ContextualConcept, ContractualObject, MetaConcept, Obligation (Ontology), ObligationSet)
+            try:
+                logger.info("Starting advanced node extraction...")
+                
+                # Extract ContextualConcepts (Jurisdiction)
+                contextual_concepts = self.advanced_node_extractor.extract_contextual_concepts(
+                    clauses=clauses_list,
+                    document_id=document.id,
+                    matter_id=matter_id
+                )
+                summary["contextual_concepts_created"] = len(contextual_concepts)
+                
+                # Extract ContractualObjects (Contract, Asset, Share)
+                contractual_objects = self.advanced_node_extractor.extract_contractual_objects(
+                    clauses=clauses_list,
+                    document_id=document.id,
+                    matter_id=matter_id
+                )
+                summary["contractual_objects_created"] = len(contractual_objects)
+                
+                # Create MetaConcepts
+                meta_concepts = self.advanced_node_extractor.create_meta_concepts(
+                    document_id=document.id,
+                    matter_id=matter_id
+                )
+                summary["meta_concepts_created"] = len(meta_concepts)
+                
+                # Extract Obligation (Ontology) nodes
+                obligation_ontology = self.advanced_node_extractor.extract_obligation_ontology_nodes(
+                    document_id=document.id,
+                    matter_id=matter_id
+                )
+                summary["obligation_ontology_created"] = len(obligation_ontology)
+                
+                # Extract ObligationSets
+                obligation_sets = self.advanced_node_extractor.extract_obligation_sets(
+                    document_id=document.id,
+                    matter_id=matter_id
+                )
+                summary["obligation_sets_created"] = len(obligation_sets)
+                
+                logger.info(f"Advanced node extraction complete: " +
+                          f"ContextualConcepts={summary['contextual_concepts_created']}, " +
+                          f"ContractualObjects={summary['contractual_objects_created']}, " +
+                          f"MetaConcepts={summary['meta_concepts_created']}, " +
+                          f"ObligationOntology={summary['obligation_ontology_created']}, " +
+                          f"ObligationSets={summary['obligation_sets_created']}")
+            except Exception as e:
+                logger.warning(f"Advanced node extraction failed (continuing): {e}")
+                import traceback
+                traceback.print_exc()
+            
+            # NEW: Stage 4.65 - Critical Node Extraction (extract specific nodes from reference ontology)
+            try:
+                logger.info("Starting critical node extraction...")
+                critical_summary = self.critical_node_extractor.extract_critical_nodes(
+                    clauses=clauses_list,
+                    document_id=document.id,
+                    matter_id=matter_id
+                )
+                summary["critical_nodes_extracted"] = sum(critical_summary.values())
+                
+                logger.info(f"Critical node extraction complete: {summary['critical_nodes_extracted']} nodes")
+            except Exception as e:
+                logger.warning(f"Critical node extraction failed (continuing): {e}")
+                import traceback
+                traceback.print_exc()
+            
+            # NEW: Stage 4.75 - Party Relationship Enhancement (Seller/Buyer specific relationships)
+            try:
+                if summary.get('nodes_promoted_to_party', 0) > 0:
+                    logger.info("Starting party relationship enhancement...")
+                    party_rels_summary = self.party_enhancer.enhance_party_relationships(document.id)
+                    
+                    summary["party_relationships_created"] = party_rels_summary.get("total_created", 0)
+                    summary["party_to_obligation"] = party_rels_summary.get("party_to_obligation", 0)
+                    summary["party_to_economic"] = party_rels_summary.get("party_to_economic", 0)
+                    
+                    logger.info(f"Party relationship enhancement complete: {summary['party_relationships_created']} relationships created")
+            except Exception as e:
+                logger.warning(f"Party relationship enhancement failed (continuing): {e}")
+            
+            # NEW: Stage 4.8 - SPA Relationship Creation (obligatedTo, backedBy, survivesUntil)
+            try:
+                if summary.get('obligations_created', 0) > 0 or summary.get('legal_concepts_created', 0) > 0:
+                    logger.info("Starting SPA relationship creation...")
+                    spa_rels_summary = self.spa_relationship_service.create_spa_relationships(document.id)
+                    
+                    summary["spa_relationships_created"] = spa_rels_summary.get("total", 0)
+                    summary["obligated_to_created"] = spa_rels_summary.get("obligated_to", 0)
+                    summary["backed_by_created"] = spa_rels_summary.get("backed_by", 0)
+                    summary["survives_until_created"] = spa_rels_summary.get("survives_until", 0)
+                    
+                    logger.info(f"SPA relationships complete: {summary['spa_relationships_created']} relationships " +
+                              f"(obligatedTo: {summary['obligated_to_created']}, backedBy: {summary['backed_by_created']}, " +
+                              f"survivesUntil: {summary['survives_until_created']})")
+            except Exception as e:
+                logger.warning(f"SPA relationship creation failed (continuing): {e}")
+            
+            # NEW: Stage 4.85 - Ontology-Level Obligation Creation (PaymentObligation, TransferObligation)
+            try:
+                if summary.get('obligations_created', 0) > 0:
+                    logger.info("Starting ontology-level Obligation creation...")
+                    ontology_obl_summary = self.ontology_obligation_creator.create_ontology_obligations(document.id)
+                    
+                    summary["ontology_obligations_created"] = (
+                        (1 if ontology_obl_summary.get("payment_obligation_created") else 0) +
+                        (1 if ontology_obl_summary.get("transfer_obligation_created") else 0)
+                    )
+                    summary["ontology_obligations_linked"] = ontology_obl_summary.get("obligations_linked", 0)
+                    
+                    logger.info(f"Ontology Obligation creation complete: {summary['ontology_obligations_created']} obligations, " +
+                              f"{summary['ontology_obligations_linked']} instances linked")
+            except Exception as e:
+                logger.warning(f"Ontology Obligation creation failed (continuing): {e}")
+            
+            # NEW: Stage 4.9 - ObligationSet Creation
+            try:
+                if summary.get('obligations_created', 0) > 0:
+                    logger.info("Starting ObligationSet creation...")
+                    oblset_summary = self.obligation_set_creator.create_obligation_sets(document.id)
+                    
+                    summary["obligation_sets_created"] = (
+                        (1 if oblset_summary.get("seller_obligation_set") else 0) +
+                        (1 if oblset_summary.get("buyer_obligation_set") else 0)
+                    )
+                    summary["obligations_grouped"] = oblset_summary.get("obligations_grouped", 0)
+                    
+                    logger.info(f"ObligationSet creation complete: {summary['obligation_sets_created']} sets, " +
+                              f"{summary['obligations_grouped']} obligations grouped")
+            except Exception as e:
+                logger.warning(f"ObligationSet creation failed (continuing): {e}")
+            
+            # NEW: Stage 5 - Hybrid Enhancement (LLM-based relationship inference and ontology-aware node creation)
+            try:
+                logger.info("Starting hybrid enhancement stage...")
+                logger.info(f"Passing {len(all_extracted_nodes)} nodes to hybrid enhancement (Clauses, Terms, Dynamic nodes, DecisionAtoms)")
+                
+                hybrid_summary = self._apply_hybrid_enhancement(
+                    document=document,
+                    matter_id=matter_id,
+                    existing_nodes=all_extracted_nodes,  # Pass ALL extracted nodes, not just DecisionAtoms
+                    clauses=clauses_list
+                )
+                
+                # Merge hybrid results into summary
+                summary["hybrid_nodes_created"] = hybrid_summary.get("nodes_created", 0)
+                summary["hybrid_edges_created"] = hybrid_summary.get("edges_created", 0)
+                summary["validation_accuracy"] = hybrid_summary.get("validation_accuracy", 0.0)
+                summary["total_nodes"] = summary["nodes_created"] + summary["hybrid_nodes_created"]
+                summary["total_edges"] = summary["edges_created"] + summary["hybrid_edges_created"]
+                
+                logger.info(f"Hybrid enhancement complete: +{summary['hybrid_nodes_created']} nodes, +{summary['hybrid_edges_created']} relationships")
+                if summary.get("validation_accuracy", 0) > 0:
+                    logger.info(f"Validation accuracy: {summary['validation_accuracy']:.2%}")
+            except Exception as e:
+                logger.warning(f"Hybrid enhancement failed (continuing with basic graph): {e}")
+            
             return summary
             
         except Exception as e:
@@ -413,6 +777,9 @@ class AutonomousGraphBuilder:
         "Purchase Price") from clause content. Uses simple pattern matching
         for now, but can be enhanced with LLM-based extraction.
         
+        IMPROVED: Now filters out malformed terms like "the Buyer shall" and only 
+        extracts proper defined terms like "BUYER".
+        
         Args:
             clause: Clause object with content
         
@@ -427,21 +794,30 @@ class AutonomousGraphBuilder:
             import re
             
             # Pattern 1: "Term Name" means/means that/means the following: definition
-            pattern1 = r'"([^"]+)"\s+(?:shall\s+)?means?\s+(?:that\s+)?(?:the\s+following:?\s+)?([^\.]+)'
+            # IMPROVED: Only match if term name is primarily capitalized or uppercase
+            pattern1 = r'"([A-Z][A-Za-z0-9\s\'\-&]+)"\s+(?:shall\s+)?means?\s+(?:that\s+)?(?:the\s+following:?\s+)?([^\.]{10,})'
             matches1 = re.finditer(pattern1, clause.content, re.IGNORECASE)
             for match in matches1:
                 term_name = match.group(1).strip()
                 definition = match.group(2).strip() if match.group(2) else None
-                terms.append({"name": term_name, "definition": definition})
+                
+                # FILTER: Only accept if term is proper defined term (not a phrase)
+                if self._is_proper_defined_term(term_name) and definition and len(definition) > 20:
+                    terms.append({"name": term_name, "definition": definition})
             
-            # Pattern 2: Term Name: definition
-            pattern2 = r'([A-Z][a-zA-Z\s]+):\s+([^\.]+)'
-            matches2 = re.finditer(pattern2, clause.content)
+            # Pattern 2: ALL_CAPS terms ONLY at start of line (for definitions sections)
+            # MUCH MORE RESTRICTIVE: Only match terms that are clearly defined terms
+            # Must be at start of line, all caps or title case, 3+ letters, followed by colon
+            pattern2 = r'(?:^|\n)([A-Z][A-Z\s\'\-&]{2,45}):\s+([^\n]{20,400})'
+            matches2 = re.finditer(pattern2, clause.content, re.MULTILINE)
             for match in matches2:
                 term_name = match.group(1).strip()
                 definition = match.group(2).strip() if match.group(2) else None
-                # Filter out common false positives
-                if len(term_name) > 3 and term_name not in ['Section', 'Article', 'Clause', 'Paragraph']:
+                
+                # STRICT FILTER: Must be proper defined term AND have substantial definition
+                if (self._is_proper_defined_term(term_name) and 
+                    definition and len(definition) > 20 and
+                    len(term_name.split()) <= 6):  # Max 6 words for term name
                     terms.append({"name": term_name, "definition": definition})
             
             # Remove duplicates
@@ -458,6 +834,109 @@ class AutonomousGraphBuilder:
         except Exception as e:
             logger.warning(f"Error in term extraction: {e}")
             return []
+    
+    def _is_proper_defined_term(self, term_name: str) -> bool:
+        """
+        Check if a term name is a proper defined term (not a malformed phrase).
+        
+        Proper defined terms:
+        - "BUYER", "SELLERS", "Purchase Price" ✅
+        
+        Malformed terms to reject:
+        - "the Buyer shall", "deliver to the Buyer", "of", "is", "and" ❌
+        
+        Args:
+            term_name: Term name to validate
+        
+        Returns:
+            True if proper defined term, False otherwise
+        """
+        term_lower = term_name.lower().strip()
+        
+        # Reject if empty or too long (likely a sentence)
+        if not term_name or len(term_name) > 60 or len(term_name) < 2:
+            return False
+        
+        # Reject single-word junk terms (common words, conjunctions, prepositions)
+        single_word_rejects = [
+            'of', 'in', 'on', 'at', 'to', 'for', 'with', 'from', 'by',
+            'is', 'are', 'was', 'were', 'be', 'been', 'being',
+            'and', 'or', 'but', 'nor', 'so', 'yet',
+            'the', 'a', 'an',
+            'shall', 'will', 'must', 'may', 'can', 'should',
+            'means', 'including', 'excluding', 'except',
+            'that', 'this', 'these', 'those',
+            'if', 'as', 'than', 'then', 'when', 'where',
+            'provided', 'unless', 'until', 'while',
+            'each', 'any', 'all', 'some', 'both',
+            'following', 'collectively', 'respectively',
+            'such', 'other', 'another', 'certain',
+            'facilitating', 'regarding', 'concerning'
+        ]
+        
+        if term_lower in single_word_rejects:
+            return False
+        
+        # Reject if starts with articles, verbs, or prepositions
+        reject_prefixes = [
+            'the ', 'a ', 'an ', 'and ', 'or ', 'but ',
+            'deliver ', 'provide ', 'shall ', 'will ', 'must ',
+            'may ', 'can ', 'should ', 'would ', 'could ',
+            'to the ', 'from the ', 'by the ', 'with the ',
+            'in the ', 'on the ', 'at the ', 'for the ',
+            'means ', 'including ', 'except ', 'excluding ',
+            'if ', 'as of ', 'as ', 'that ', 'which ',
+            'pursuant to ', 'subject to ', 'provided that '
+        ]
+        
+        for prefix in reject_prefixes:
+            if term_lower.startswith(prefix):
+                return False
+        
+        # Reject if contains sentence indicators (verbs in middle of phrase)
+        reject_phrases = [
+            ' shall ', ' will ', ' must ', ' may ', ' can ',
+            ' should ', ' would ', ' is ', ' are ', ' was ', ' were ',
+            ' has ', ' have ', ' had ', ' does ', ' do ', ' did ',
+            ' be instructed ', ' shall be ', ' will be ',
+            ' must be ', ' to be ', ' to the '
+        ]
+        
+        for phrase in reject_phrases:
+            if phrase in term_lower:
+                return False
+        
+        # Reject if it's mostly lowercase (likely a description, not a defined term)
+        word_count = len(term_name.split())
+        if word_count > 1:
+            # For multi-word terms, check capitalization pattern
+            words = term_name.split()
+            capitalized_words = sum(1 for w in words if w and w[0].isupper())
+            
+            # At least 50% of words should be capitalized for multi-word terms
+            if capitalized_words < word_count * 0.5:
+                return False
+        
+        # Reject common false positives and stop words
+        false_positives = [
+            'section', 'article', 'clause', 'paragraph', 'schedule',
+            'exhibit', 'annex', 'appendix', 'attachment',
+            'as follows', 'as applicable', 'for clarification purposes',
+            'in respect of', 'with respect to', 'subject to',
+            'but excluding', 'and that includes', 'means in respect of',
+            'means each', 'or shall cause', 'provided that',
+            'if but only to the extent that'
+        ]
+        
+        if term_lower in false_positives:
+            return False
+        
+        # Reject if term is just a verb or preposition phrase
+        if word_count <= 2 and not any(c.isupper() for c in term_name[1:]):  # No capitals after first char
+            return False
+        
+        # Accept if it passes all filters
+        return True
     
     def _extract_dynamic_nodes_from_clause(
         self,
@@ -655,4 +1134,101 @@ class AutonomousGraphBuilder:
         # For now, just log that this would happen
         if matter_id:
             logger.debug(f"  Would link parties to matter {matter_id}")
+    
+    def _apply_hybrid_enhancement(
+        self,
+        document: Document,
+        matter_id: Optional[str],
+        existing_nodes: List[Any],
+        clauses: List[Clause]
+    ) -> Dict[str, Any]:
+        """
+        Apply hybrid enhancement using LLM-based extraction and validation.
+        
+        Args:
+            document: Document object
+            matter_id: Optional matter identifier
+            existing_nodes: Already extracted nodes
+            clauses: List of extracted clauses
+        
+        Returns:
+            Summary dictionary with hybrid enhancement results
+        """
+        try:
+            # Initialize hybrid builder if not already done
+            if not self.hybrid_builder:
+                # Try to load reference ontology CSVs if they exist
+                import os
+                from pathlib import Path
+                
+                project_root = Path(__file__).parent.parent.parent
+                nodes_csv = project_root / "Zephyr_Ontology_Phase1(Nodes).csv"
+                edges_csv = project_root / "Zephyr_Ontology_Phase1(Edges).csv"
+                
+                reference_nodes_csv = str(nodes_csv) if nodes_csv.exists() else None
+                reference_edges_csv = str(edges_csv) if edges_csv.exists() else None
+                
+                self.hybrid_builder = HybridGraphBuilder(
+                    llm_service=None,  # Will use default
+                    neo4j_client=self.neo4j,
+                    reference_nodes_csv=reference_nodes_csv,
+                    reference_edges_csv=reference_edges_csv,
+                    confidence_threshold=0.85
+                )
+            
+            # Convert existing nodes to dict format
+            existing_nodes_dict = []
+            for node in existing_nodes:
+                node_dict = {}
+                
+                # Handle different node formats
+                if isinstance(node, dict):
+                    node_dict = node
+                elif hasattr(node, '__dict__'):
+                    # Object with attributes
+                    if hasattr(node, 'name'):
+                        node_dict["name"] = node.name
+                    if hasattr(node, 'atom_id'):
+                        node_dict["id"] = node.atom_id
+                        node_dict["atom_id"] = node.atom_id
+                    elif hasattr(node, 'id'):
+                        node_dict["id"] = node.id
+                    if hasattr(node, 'value'):
+                        node_dict["value"] = node.value
+                    node_dict["node_type"] = node.__class__.__name__ if not hasattr(node, 'node_type') else getattr(node, 'node_type', "Unknown")
+                else:
+                    continue
+                
+                # Ensure we have at least a name and type
+                if node_dict.get("name") and node_dict.get("node_type"):
+                    existing_nodes_dict.append(node_dict)
+            
+            # Convert clauses to dict format
+            clauses_dict = []
+            for clause in clauses:
+                clauses_dict.append({
+                    "id": clause.id,
+                    "title": clause.title,
+                    "content": clause.content,
+                    "clause_type": clause.clause_type
+                })
+            
+            # Apply hybrid enhancement
+            hybrid_summary = self.hybrid_builder.build_graph_with_validation(
+                document_id=document.id,
+                document_content=document.content,
+                existing_nodes=existing_nodes_dict,
+                clauses=clauses_dict,
+                matter_id=matter_id
+            )
+            
+            return hybrid_summary
+            
+        except Exception as e:
+            logger.error(f"Error in hybrid enhancement: {e}", exc_info=True)
+            return {
+                "nodes_created": 0,
+                "edges_created": 0,
+                "validation_accuracy": 0.0
+            }
 

@@ -182,18 +182,47 @@ class PolicyEngine:
         return None, None, None
     
     def _get_atom_value(self, atom: DecisionAtom) -> Optional[float]:
-        """Get numeric value from DecisionAtom."""
+        """
+        Get numeric value from DecisionAtom with enhanced monetary extraction.
+        
+        Handles formats like:
+        - "EUR 107,500,000.00" → 107500000.0
+        - "107.5 million" → 107500000.0
+        - "107,500,000" → 107500000.0
+        """
         try:
             if atom.value_type == "float":
                 return float(atom.value)
             elif atom.value_type == "int":
                 return float(atom.value)
             elif atom.value_type == "string":
-                # Try to extract number from string
+                # Enhanced: Try to extract monetary value from string
                 if isinstance(atom.value, str):
-                    number_match = re.search(r'[\d.]+', atom.value)
+                    value_str = atom.value
+                    
+                    # Pattern 1: Currency code + number (EUR 107,500,000.00)
+                    money_pattern = r'(EUR|USD|GBP|CHF)\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)'
+                    match = re.search(money_pattern, value_str, re.IGNORECASE)
+                    if match:
+                        amount_str = match.group(2).replace(',', '')
+                        return float(amount_str)
+                    
+                    # Pattern 2: Million suffix (107.5 million)
+                    million_pattern = r'(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(?:million|Million|M\b)'
+                    match = re.search(million_pattern, value_str, re.IGNORECASE)
+                    if match:
+                        amount_str = match.group(1).replace(',', '')
+                        return float(amount_str) * 1000000
+                    
+                    # Pattern 3: Simple number with commas
+                    number_match = re.search(r'(\d{1,3}(?:,\d{3})*(?:\.\d+)?)', value_str)
                     if number_match:
-                        return float(number_match.group())
+                        amount_str = number_match.group(1).replace(',', '')
+                        return float(amount_str)
+                    
+                    # Fallback: Simple number extraction
+                    number_match = re.search(r'[\d.]+', value_str)
+                    return float(number_match.group()) if number_match else None
             return None
         except (ValueError, TypeError):
             return None

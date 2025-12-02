@@ -141,9 +141,23 @@ class LLMService:
                 "messages": messages
             }
             
-            # Check if model is GPT-5 or newer
+            # Check if model is GPT-5 or newer (o1 models)
             if "gpt-5" in self.model.lower() or "o1" in self.model.lower():
-                kwargs["max_completion_tokens"] = max_tokens
+                # GPT-5/o1 models use tokens for reasoning, need more tokens for actual content
+                # Increase max_tokens significantly for reasoning models
+                # Reasoning tokens + content tokens = max_completion_tokens
+                # If max_tokens is 1000, all might be used for reasoning, leaving 0 for content
+                # So we need to increase it significantly
+                # For large prompts (5000+ tokens), GPT-5 can use 6000-9000 tokens for reasoning
+                # So we need at least 15000-20000 total tokens to ensure content is generated
+                if max_tokens >= 10000:
+                    # Already high enough, just use as-is
+                    adjusted_max_tokens = max_tokens
+                else:
+                    # Scale up: 5x for medium requests, 10x for small requests
+                    adjusted_max_tokens = max(max_tokens * 5, 15000)  # At least 5x or 15000, whichever is higher
+                kwargs["max_completion_tokens"] = adjusted_max_tokens
+                logger.info(f"GPT-5/o1 model detected: adjusted max_completion_tokens from {max_tokens} to {adjusted_max_tokens}")
                 # GPT-5 doesn't support custom temperature
             else:
                 kwargs["max_tokens"] = max_tokens
@@ -155,18 +169,30 @@ class LLMService:
             
             if not response or not response.choices:
                 logger.error("OpenAI API returned empty response or no choices")
+                logger.error(f"Full response object: {response}")
                 return ""
             
             content = response.choices[0].message.content
             # Handle None or empty content
             if content is None:
-                logger.warning("OpenAI API returned None content")
+                logger.error("OpenAI API returned None content")
+                logger.error(f"Response object: {response}")
+                logger.error(f"Choices: {response.choices}")
+                logger.error(f"First choice: {response.choices[0] if response.choices else 'N/A'}")
                 return ""
             
-            logger.debug(f"OpenAI API returned content length: {len(content)}")
+            if len(content) == 0:
+                logger.error("OpenAI API returned empty string content")
+                logger.error(f"Response object: {response}")
+                logger.error(f"Message object: {response.choices[0].message}")
+                return ""
+            
+            logger.info(f"OpenAI API returned content length: {len(content)}")
+            logger.debug(f"OpenAI API content preview: {content[:500]}")
             return content or ""
         except Exception as e:
             logger.error(f"OpenAI API error: {str(e)}", exc_info=True)
+            logger.error(f"Error type: {type(e).__name__}")
             raise
     
     def _generate_anthropic(self, prompt: str, system_prompt: Optional[str], max_tokens: int) -> str:

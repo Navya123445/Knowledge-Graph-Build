@@ -107,11 +107,39 @@ class TemplateExtractor:
             name="Currency-Based Economic Terms",
             node_type="EconomicTerm",
             method=ExtractionMethod.REGEX,
-            pattern=r'\b([A-Z][a-zA-Z\s]+)\s*[:=]\s*([A-Z]{3})\s*([\d,]+\.?\d*)',
+            pattern=r'\b([A-Z][a-zA-Z\s]+)\s*[:=]\s*([A-Z]{3})\s*(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
             properties={
                 "extract_name": 1,
                 "extract_currency": 2,
                 "extract_value": 3,
+            }
+        ))
+        
+        # Enhanced: Enterprise Value pattern
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="economic_term_enterprise_value",
+            name="Enterprise Value Economic Terms",
+            node_type="EconomicTerm",
+            method=ExtractionMethod.REGEX,
+            pattern=r'Enterprise\s+Value\s+(EUR|USD|GBP|CHF)\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
+            properties={
+                "extract_name": "Purchase Price",
+                "extract_currency": 1,
+                "extract_value": 2,
+            }
+        ))
+        
+        # Enhanced: Purchase Price definition pattern
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="economic_term_purchase_price",
+            name="Purchase Price Definition",
+            node_type="EconomicTerm",
+            method=ExtractionMethod.REGEX,
+            pattern=r'Purchase\s+Price\s+(?:shall\s+be|is|equals?|of)\s+(EUR|USD|GBP|CHF)\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
+            properties={
+                "extract_name": "Purchase Price",
+                "extract_currency": 1,
+                "extract_value": 2,
             }
         ))
         
@@ -367,7 +395,11 @@ class TemplateExtractor:
                 if isinstance(prop_value, int):
                     # Capture group index
                     if prop_value <= len(match.groups()):
-                        node_data[prop_key] = match.group(prop_value).strip()
+                        extracted_value = match.group(prop_value).strip()
+                        # Enhanced: Normalize monetary values
+                        if prop_key == "extract_value" and pattern.node_type == "EconomicTerm":
+                            extracted_value = self._normalize_monetary_value(extracted_value, node_data.get("extract_currency"))
+                        node_data[prop_key] = extracted_value
                 elif isinstance(prop_value, str):
                     # Direct value
                     node_data[prop_key] = prop_value
@@ -544,4 +576,33 @@ class TemplateExtractor:
         
         logger.info(f"Loaded {len(config.get('node_patterns', []))} node patterns and "
                    f"{len(config.get('relationship_patterns', []))} relationship patterns from config")
+    
+    def _normalize_monetary_value(self, value_str: str, currency: Optional[str] = None) -> float:
+        """
+        Normalize monetary value string to float.
+        
+        Handles formats like:
+        - "107,500,000.00" -> 107500000.0
+        - "107.5 million" -> 107500000.0
+        - "107500000" -> 107500000.0
+        """
+        if not value_str:
+            return None
+        
+        try:
+            # Remove commas and try direct conversion
+            cleaned = value_str.replace(',', '').strip()
+            
+            # Check for million suffix
+            if 'million' in cleaned.lower() or re.search(r'\bM\b', cleaned, re.IGNORECASE):
+                # Extract number before million
+                number_match = re.search(r'(\d{1,3}(?:,\d{3})*(?:\.\d+)?)', cleaned)
+                if number_match:
+                    number_str = number_match.group(1).replace(',', '')
+                    return float(number_str) * 1000000
+            
+            # Direct numeric conversion
+            return float(cleaned)
+        except (ValueError, TypeError):
+            return None
 

@@ -67,6 +67,23 @@ class OntologyTemplateManager:
     def _load_default_templates(self):
         """Load default templates (can be extended with file-based loading)"""
         
+        # Load universal base template from JSON file
+        try:
+            from pathlib import Path
+            import json
+            
+            project_root = Path(__file__).parent.parent.parent
+            base_template_path = project_root / "config" / "base_ontology_template.json"
+            
+            if base_template_path.exists():
+                with open(base_template_path, 'r', encoding='utf-8') as f:
+                    base_data = json.load(f)
+                base_template = OntologyTemplate(**base_data)
+                self.add_template(base_template)
+                logger.info(f"Loaded universal base template from {base_template_path}")
+        except Exception as e:
+            logger.warning(f"Could not load base template from file: {e}")
+        
         # M&A Template (based on Zephyr Ontology patterns)
         mna_template = OntologyTemplate(
             template_id="mna_general",

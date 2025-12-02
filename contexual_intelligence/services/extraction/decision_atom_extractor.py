@@ -64,18 +64,39 @@ class DecisionAtomExtractor:
         prompt = self._build_extraction_prompt(clause)
         
         try:
-            # System prompt to enforce JSON output
-            system_prompt = """You are a legal document analyst. You must respond with valid JSON only. Do not include any explanatory text, markdown formatting, or code blocks. Return only the JSON object. If no Decision Atoms are found, return {"decision_atoms": []}."""
+            # System prompt to enforce JSON output - ENHANCED for better compliance
+            system_prompt = """You are a legal document analyst. You MUST respond with ONLY valid JSON. 
+
+CRITICAL RULES:
+1. Return ONLY the JSON object, nothing else
+2. NO markdown code blocks (no ```json or ```)
+3. NO explanatory text before or after the JSON
+4. NO comments in the JSON
+5. Start with { and end with }
+6. If no Decision Atoms are found, return: {"decision_atoms": []}
+
+VALID FORMAT EXAMPLE:
+{"decision_atoms": [{"name": "cap_percent", "value": 15.0, "value_type": "float", "confidence": 0.95, "context": "text"}]}
+
+INVALID FORMATS (DO NOT USE):
+- ```json {...} ```
+- Here are the decision atoms: {...}
+- {"decision_atoms": [...]} No atoms found.
+
+Return ONLY the JSON object starting with { and ending with }."""
             
             # Call LLM for extraction
+            # Increase max_tokens for GPT-5/o1 models which use tokens for reasoning
+            # Need at least 2000-3000 tokens: reasoning (1000-1500) + content (500-1000)
             response = self.llm_service.generate_text(
                 prompt=prompt,
                 system_prompt=system_prompt,
-                max_tokens=1000
+                max_tokens=3000  # Increased from 1000 to handle GPT-5 reasoning tokens
             )
             
-            # Debug: Log LLM response (first 500 chars)
-            logger.debug(f"LLM response (first 500 chars): {response[:500]}")
+            # Debug: Log FULL LLM response for troubleshooting
+            logger.info(f"LLM response (full, {len(response)} chars):\n{response}")
+            logger.debug(f"LLM response (first 1000 chars): {response[:1000]}")
             
             # Parse LLM response
             decision_atoms = self._parse_llm_response(
@@ -84,6 +105,9 @@ class DecisionAtomExtractor:
                 document_id=document_id,
                 matter_id=matter_id
             )
+            
+            # Post-process to enhance extracted values
+            decision_atoms = self._enhance_extracted_atoms(decision_atoms, clause)
             
             if len(decision_atoms) == 0:
                 logger.debug(f"No Decision Atoms found in clause {clause.id} - this is normal and expected for some clauses")
@@ -190,7 +214,7 @@ COMMON DECISION ATOMS (extract if found):
 - industry: Industry type (e.g., "Healthcare", "SaaS", "Manufacturing") - return as string
 - notice_period: Notice period for claims in days or months - return as int
 - de_minimis: De minimis threshold amount - return as float
-- purchase_price: Purchase price amount - return as float
+- purchase_price: Purchase price amount - return as float. Look for formats like "EUR 107,500,000.00", "Enterprise Value EUR 107,500,000", or "107.5 million EUR". Extract the numeric value and currency if present.
 - deal_size: Deal size category - return as string
 - dispute_resolution: Dispute resolution method (e.g., "arbitration", "litigation") - return as string
 - knowledge_qualifier: Knowledge qualifier type - return as string
@@ -243,29 +267,148 @@ Now extract Decision Atoms from the clause above (extract only what is present):
         decision_atoms = []
         
         try:
-            # Try to extract JSON from response
-            # First, try to find JSON object with decision_atoms
-            json_match = re.search(r'\{[^{}]*"decision_atoms"[^{}]*\[.*?\]\s*\}', response, re.DOTALL)
-            if json_match:
-                json_str = json_match.group()
-            else:
-                # Try to find any JSON object
-                json_match = re.search(r'\{.*\}', response, re.DOTALL)
+            # IMPROVED JSON PARSING
+            # Step 1: Clean the response
+            json_str = response.strip()
+            
+            # Remove markdown code blocks
+            if '```json' in json_str:
+                json_str = re.sub(r'```json\s*', '', json_str)
+                json_str = re.sub(r'```\s*$', '', json_str)
+            elif '```' in json_str:
+                # Remove any code blocks
+                json_str = re.sub(r'```[^\n]*\n', '', json_str)
+                json_str = re.sub(r'```\s*$', '', json_str)
+            
+            # Step 2: Try to find JSON object (ENHANCED - more robust patterns)
+            # Look for the most complete JSON object with decision_atoms
+            json_patterns = [
+                # Pattern 1: Complete JSON object with nested arrays/objects
+                r'\{(?:[^{}]|(?:\{[^{}]*\}))*"decision_atoms"\s*:\s*\[(?:[^\[\]]|(?:\[[^\[\]]*\]))*\](?:[^{}]|(?:\{[^{}]*\}))*\}',
+                # Pattern 2: Simple object with decision_atoms array
+                r'\{[^{}]*"decision_atoms"[^{}]*:\s*\[[^\]]*\][^{}]*\}',
+                # Pattern 3: Minimal object
+                r'\{\s*"decision_atoms"\s*:\s*\[[^\]]*\]\s*\}',
+                # Pattern 4: Any object with decision_atoms (DOTALL - handles multiline)
+                r'\{.*?"decision_atoms".*?\}',
+            ]
+            
+            matched = False
+            for pattern in json_patterns:
+                json_match = re.search(pattern, json_str, re.DOTALL | re.MULTILINE)
                 if json_match:
                     json_str = json_match.group()
-                else:
-                    # Use entire response if it looks like JSON
-                    json_str = response.strip()
-                    if not json_str.startswith('{'):
-                        logger.warning(f"LLM response doesn't contain JSON: {response[:200]}")
-                        return []
+                    matched = True
+                    break
             
-            # Clean up JSON string (remove markdown code blocks if present)
-            json_str = re.sub(r'```json\s*', '', json_str)
-            json_str = re.sub(r'```\s*', '', json_str)
+            if not matched:
+                # Enhanced: Try to find JSON object even if it has text before/after
+                # Look for { followed by "decision_atoms" anywhere in response
+                start_idx = json_str.find('{"decision_atoms')
+                if start_idx == -1:
+                    start_idx = json_str.find("{'decision_atoms")
+                if start_idx == -1:
+                    start_idx = json_str.find('{\n"decision_atoms')
+                if start_idx == -1:
+                    start_idx = json_str.find('{\r\n"decision_atoms')
+                
+                if start_idx >= 0:
+                    # Find the matching closing brace
+                    brace_count = 0
+                    end_idx = start_idx
+                    for i in range(start_idx, len(json_str)):
+                        if json_str[i] == '{':
+                            brace_count += 1
+                        elif json_str[i] == '}':
+                            brace_count -= 1
+                            if brace_count == 0:
+                                end_idx = i + 1
+                                break
+                    if end_idx > start_idx:
+                        json_str = json_str[start_idx:end_idx]
+                        matched = True
+                
+                if not matched:
+                    # Last resort: use entire response if it starts with {
+                    if not json_str.startswith('{'):
+                        logger.warning(f"LLM response doesn't contain valid JSON")
+                        logger.warning(f"Full response ({len(response)} chars):\n{response}")
+                        logger.warning(f"Response (first 1000 chars): {response[:1000]}")
+                        # Try fallback parsing instead of returning empty
+                        return self._fallback_parse(response, clause, document_id, matter_id)
+            
+            # Step 3: Additional cleanup (ENHANCED)
             json_str = json_str.strip()
             
-            data = json.loads(json_str)
+            # Remove any leading/trailing text that's not JSON
+            # Remove text before first {
+            first_brace = json_str.find('{')
+            if first_brace > 0:
+                json_str = json_str[first_brace:]
+            # Remove text after last }
+            last_brace = json_str.rfind('}')
+            if last_brace >= 0 and last_brace < len(json_str) - 1:
+                json_str = json_str[:last_brace + 1]
+            
+            # Fix common JSON issues
+            # Replace smart quotes
+            json_str = json_str.replace('"', '"').replace('"', '"')
+            json_str = json_str.replace(''', "'").replace(''', "'")
+            
+            # CRITICAL FIX: Handle unescaped quotes inside JSON string values
+            # The LLM sometimes returns: "context": ""Accounts Date" means..."
+            # We need: "context": "\"Accounts Date\" means..."
+            # Simple approach: Use regex to find and fix string values with unescaped quotes
+            import json as json_module
+            # Try parsing first - if it works, great!
+            try:
+                test_parse = json_module.loads(json_str)
+                # If we get here, JSON is valid, skip fixing
+            except json_module.JSONDecodeError:
+                # JSON is invalid, try to fix quotes in string values
+                # Pattern: ": "value with "quotes" inside"
+                # Fix: Escape quotes that are inside string values (between : " and ", or , or })
+                def fix_string_value_quotes(match):
+                    # Match pattern like: ": "text with "quotes""
+                    prefix = match.group(1)  # Everything before the value
+                    value = match.group(2)   # The string value content
+                    suffix = match.group(3)   # Closing quote and what follows
+                    
+                    # Escape unescaped quotes in the value
+                    # But preserve already-escaped quotes
+                    fixed_value = re.sub(r'(?<!\\)"', r'\\"', value)
+                    return f'{prefix}"{fixed_value}"{suffix}'
+                
+                # Match: ": "anything" followed by , or } or ]
+                json_str = re.sub(r'(:\s*")([^"]*(?:"[^",}\]]*)*)("(?:\s*[,}\]])?)', fix_string_value_quotes, json_str)
+            
+            # Remove trailing commas before } or ]
+            json_str = re.sub(r',\s*([}\]])', r'\1', json_str)
+            
+            # Fix unescaped newlines in strings (replace with \n)
+            json_str = re.sub(r':\s*"([^"]*)\n([^"]*)"', r': "\1\\n\2"', json_str)
+            
+            # Try to parse with better error handling
+            try:
+                data = json.loads(json_str)
+            except json.JSONDecodeError as json_err:
+                # If still failing, try using ast.literal_eval as last resort for simple cases
+                logger.warning(f"JSON parse failed after quote fixing: {json_err} at position {json_err.pos if hasattr(json_err, 'pos') else 'unknown'}")
+                # Try one more time with even more aggressive fixing
+                # Replace all " inside string values with \"
+                # Simple approach: find ": "pattern and escape quotes until next ",
+                def escape_quotes_in_value(m):
+                    value = m.group(1)
+                    escaped = value.replace('"', '\\"')
+                    return f': "{escaped}"'
+                json_str_fixed = re.sub(r':\s*"((?:[^"\\]|\\.)*)"', escape_quotes_in_value, json_str)
+                try:
+                    data = json.loads(json_str_fixed)
+                except:
+                    # Last resort: return empty and log
+                    logger.error(f"Could not parse JSON even after aggressive fixing. Response length: {len(response)}")
+                    return []
+            
             atoms_data = data.get("decision_atoms", [])
             
             logger.debug(f"Parsed {len(atoms_data)} Decision Atoms from JSON")
@@ -288,9 +431,10 @@ Now extract Decision Atoms from the clause above (extract only what is present):
                     value = atom_data.get("value")
                     value_type = atom_data.get("value_type", self._infer_value_type(value))
                     confidence = float(atom_data.get("confidence", 0.8))
+                    context = atom_data.get("context", clause.content[:500])  # Use provided context or clause content
                     
-                    # Normalize value based on type
-                    normalized_value = self._normalize_value(value, value_type)
+                    # Normalize value based on type (with enhanced monetary extraction)
+                    normalized_value = self._normalize_value(value, value_type, atom_name, context)
                     
                     # Create DecisionAtom
                     decision_atom = DecisionAtom(
@@ -318,8 +462,9 @@ Now extract Decision Atoms from the clause above (extract only what is present):
             
         except json.JSONDecodeError as e:
             logger.warning(f"Failed to parse LLM response as JSON: {e}")
-            logger.debug(f"Response was: {response[:500]}")
-            logger.debug(f"JSON string attempted: {json_str[:500] if 'json_str' in locals() else 'N/A'}")
+            logger.warning(f"Full response ({len(response)} chars):\n{response}")
+            logger.warning(f"JSON string attempted ({len(json_str) if 'json_str' in locals() else 0} chars): {json_str[:1000] if 'json_str' in locals() else 'N/A'}")
+            logger.warning(f"JSON decode error at position: {e.pos if hasattr(e, 'pos') else 'unknown'}")
             # Try fallback parsing
             decision_atoms = self._fallback_parse(response, clause, document_id, matter_id)
         except Exception as e:
@@ -340,15 +485,108 @@ Now extract Decision Atoms from the clause above (extract only what is present):
         else:
             return "string"
     
-    def _normalize_value(self, value: Any, value_type: str) -> Any:
-        """Normalize value based on type"""
+    def _extract_monetary_value(self, value: Any, context: str = "") -> Dict[str, Any]:
+        """
+        Extract monetary value from LLM response, handling various formats.
+        
+        Returns: Dict with value (float), currency (str), original_text (str)
+        """
+        if value is None:
+            return {"value": None, "currency": None}
+        
+        # If already a number, return as-is
+        if isinstance(value, (int, float)):
+            return {"value": float(value), "currency": None}
+        
+        value_str = str(value)
+        combined_text = f"{value_str} {context}"  # Combine value and context for better matching
+        
+        # Pattern 1: "EUR 107,500,000.00" or "EUR 107500000"
+        money_patterns = [
+            r'(EUR|USD|GBP|CHF)\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
+            r'(EUR|USD|GBP|CHF)\s+(\d{6,}(?:\.\d{2})?)',
+            r'€\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
+            r'\$\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
+            r'£\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
+        ]
+        
+        for pattern in money_patterns:
+            match = re.search(pattern, combined_text, re.IGNORECASE)
+            if match:
+                currency = match.group(1).upper() if len(match.groups()) >= 2 else None
+                if not currency and '€' in pattern:
+                    currency = "EUR"
+                elif not currency and '$' in pattern:
+                    currency = "USD"
+                elif not currency and '£' in pattern:
+                    currency = "GBP"
+                amount_str = match.group(2 if len(match.groups()) >= 2 else 1).replace(',', '')
+                try:
+                    amount = float(amount_str)
+                    if amount >= 1000000:  # At least 1 million
+                        return {"value": amount, "currency": currency}
+                except ValueError:
+                    pass
+        
+        # Pattern 2: "Enterprise Value EUR X" format
+        enterprise_pattern = r'Enterprise\s+Value\s+(EUR|USD|GBP|CHF)\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)'
+        match = re.search(enterprise_pattern, combined_text, re.IGNORECASE)
+        if match:
+            currency = match.group(1).upper()
+            amount_str = match.group(2).replace(',', '')
+            try:
+                amount = float(amount_str)
+                if amount >= 1000000:
+                    return {"value": amount, "currency": currency}
+            except ValueError:
+                pass
+        
+        # Pattern 3: "107.5 million" or "107,500,000"
+        million_pattern = r'(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(?:million|Million|M\b)'
+        match = re.search(million_pattern, combined_text, re.IGNORECASE)
+        if match:
+            amount_str = match.group(1).replace(',', '')
+            try:
+                amount = float(amount_str) * 1000000
+                return {"value": amount, "currency": None}
+            except ValueError:
+                pass
+        
+        # Pattern 4: Simple large number with commas
+        large_number = r'(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)'
+        match = re.search(large_number, value_str)
+        if match:
+            amount_str = match.group(1).replace(',', '')
+            try:
+                amount = float(amount_str)
+                if amount >= 1000000:
+                    return {"value": amount, "currency": None}
+            except ValueError:
+                pass
+        
+        return {"value": None, "currency": None}
+    
+    def _normalize_value(self, value: Any, value_type: str, atom_name: str = "", context: str = "") -> Any:
+        """Normalize value based on type, with enhanced monetary extraction"""
         if value is None:
             return None
+        
+        # Special handling for purchase_price and monetary terms
+        monetary_terms = ['purchase_price', 'basket_amount', 'de_minimis']
+        if atom_name.lower() in monetary_terms:
+            monetary_result = self._extract_monetary_value(value, context)
+            if monetary_result["value"] is not None:
+                logger.debug(f"Extracted monetary value for {atom_name}: {monetary_result['value']} {monetary_result.get('currency', '')}")
+                return monetary_result["value"]
         
         try:
             if value_type == "float":
                 if isinstance(value, str):
-                    # Extract number from string (e.g., "15%" -> 15.0)
+                    # Enhanced: Extract number from string (e.g., "15%" -> 15.0, "EUR 107M" -> 107000000)
+                    monetary_result = self._extract_monetary_value(value, context)
+                    if monetary_result["value"] is not None:
+                        return monetary_result["value"]
+                    # Fallback to simple number extraction
                     number = re.search(r'[\d.]+', str(value))
                     return float(number.group()) if number else None
                 return float(value)
@@ -437,7 +675,7 @@ Document Content (first 2000 chars):
 Extract these Decision Atoms if present:
 - industry: Industry type (e.g., "Healthcare", "SaaS") - return as string
 - governing_law: Governing law jurisdiction (e.g., "Delaware") - return as string
-- purchase_price: Purchase price amount - return as float
+- purchase_price: Purchase price amount - return as float. Look for formats like "EUR 107,500,000.00", "Enterprise Value EUR 107,500,000", or "107.5 million EUR". Extract the numeric value and currency if present.
 
 Return ONLY a valid JSON object:
 {{
@@ -457,10 +695,11 @@ Return ONLY the JSON object, no other text."""
         try:
             system_prompt = """You are a legal document analyst. You must respond with valid JSON only. Do not include any explanatory text, markdown formatting, or code blocks. Return only the JSON object."""
             
+            # Increase max_tokens for GPT-5/o1 models
             response = self.llm_service.generate_text(
                 prompt=prompt,
                 system_prompt=system_prompt,
-                max_tokens=500
+                max_tokens=2000  # Increased from 500 to handle GPT-5 reasoning tokens
             )
             atoms = self._parse_llm_response(
                 response=response,
@@ -472,4 +711,44 @@ Return ONLY the JSON object, no other text."""
         except Exception as e:
             logger.warning(f"Error extracting document-level atoms: {e}")
             return []
+    
+    def _enhance_extracted_atoms(self, atoms: List[DecisionAtom], clause: Clause) -> List[DecisionAtom]:
+        """
+        Post-process extracted atoms to enhance values, especially monetary ones.
+        
+        Args:
+            atoms: List of extracted DecisionAtom objects
+            clause: Source clause for context
+        
+        Returns:
+            Enhanced list of DecisionAtom objects
+        """
+        enhanced_atoms = []
+        
+        for atom in atoms:
+            # If value is missing or seems incomplete, try to extract from context
+            if atom.value is None and atom.metadata.get("context"):
+                if atom.name in ['purchase_price', 'basket_amount', 'de_minimis']:
+                    monetary_result = self._extract_monetary_value(
+                        atom.metadata.get("context", ""), 
+                        clause.content
+                    )
+                    if monetary_result["value"]:
+                        atom.value = monetary_result["value"]
+                        if monetary_result["currency"]:
+                            atom.metadata["currency"] = monetary_result["currency"]
+                        logger.debug(f"Enhanced {atom.name} value from context: {monetary_result['value']}")
+            
+            # Also try to enhance if value is a string that looks like monetary
+            elif isinstance(atom.value, str) and atom.name in ['purchase_price', 'basket_amount', 'de_minimis']:
+                monetary_result = self._extract_monetary_value(atom.value, clause.content)
+                if monetary_result["value"]:
+                    atom.value = monetary_result["value"]
+                    if monetary_result["currency"]:
+                        atom.metadata["currency"] = monetary_result["currency"]
+                    logger.debug(f"Enhanced {atom.name} value from string: {monetary_result['value']}")
+            
+            enhanced_atoms.append(atom)
+        
+        return enhanced_atoms
 

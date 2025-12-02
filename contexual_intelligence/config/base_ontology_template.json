@@ -1,0 +1,257 @@
+{
+  "template_id": "universal_legal_base",
+  "name": "Universal Legal Document Base Template",
+  "document_types": ["*"],
+  "description": "Core patterns that apply to ALL legal documents - document-agnostic base layer",
+  "version": "1.0",
+  "node_patterns": [
+    {
+      "pattern_id": "party_between_and",
+      "name": "Parties (between...and pattern)",
+      "node_type": "Party",
+      "method": "regex",
+      "pattern": "\\b(?:between|among)\\s+([A-Z][a-zA-Z\\s,&]+?)\\s+(?:and|&)\\s+([A-Z][a-zA-Z\\s,&]+?)(?=\\s*\\(|\\s*,|\\s*\\.)",
+      "confidence_threshold": 0.9,
+      "properties": {
+        "extract_party_1": 1,
+        "extract_party_2": 2,
+        "party_type": "contract_party"
+      }
+    },
+    {
+      "pattern_id": "party_referred_as",
+      "name": "Parties (referred to as pattern)",
+      "node_type": "Party",
+      "method": "regex",
+      "pattern": "\\((?:collectively,\\s+)?(?:the\\s+)?[\"']([A-Z][a-zA-Z\\s]+)[\"']\\)",
+      "confidence_threshold": 0.85,
+      "properties": {
+        "extract_name": 1,
+        "party_type": "named_party"
+      }
+    },
+    {
+      "pattern_id": "defined_term_means",
+      "name": "Defined Terms (means pattern)",
+      "node_type": "DefinedTerm",
+      "method": "regex",
+      "pattern": "\"([^\"]+)\"\\s+(?:means|shall mean|is defined as)\\s+([^.]+(?:\\.[^A-Z][^.]*)*)",
+      "confidence_threshold": 0.95,
+      "properties": {
+        "extract_name": 1,
+        "extract_definition": 2
+      }
+    },
+    {
+      "pattern_id": "defined_term_capitalized",
+      "name": "Capitalized Defined Terms",
+      "node_type": "DefinedTerm",
+      "method": "regex",
+      "pattern": "\\b([A-Z][a-z]+(?:\\s+[A-Z][a-z]+){1,4})\\b(?=\\s+means|\\s+shall mean)",
+      "confidence_threshold": 0.85,
+      "properties": {
+        "extract_name": 1
+      }
+    },
+    {
+      "pattern_id": "obligation_shall",
+      "name": "Obligations (shall pattern)",
+      "node_type": "Obligation",
+      "method": "regex",
+      "pattern": "\\b([A-Z][a-zA-Z\\s]+?)\\s+(shall|must)\\s+([a-z][^.]+?\\.)",
+      "confidence_threshold": 0.85,
+      "properties": {
+        "extract_party_obligor": 1,
+        "extract_description": 3,
+        "obligation_type": "affirmative"
+      }
+    },
+    {
+      "pattern_id": "obligation_shall_not",
+      "name": "Obligations (shall not pattern)",
+      "node_type": "Obligation",
+      "method": "regex",
+      "pattern": "\\b([A-Z][a-zA-Z\\s]+?)\\s+shall not\\s+([a-z][^.]+?\\.)",
+      "confidence_threshold": 0.85,
+      "properties": {
+        "extract_party_obligor": 1,
+        "extract_description": 2,
+        "obligation_type": "negative"
+      }
+    },
+    {
+      "pattern_id": "economic_term_currency",
+      "name": "Economic Terms with Currency",
+      "node_type": "EconomicTerm",
+      "method": "regex",
+      "pattern": "\\b([A-Z][a-zA-Z\\s]+?)\\s*[:=]\\s*([A-Z]{3})\\s*([\\d,]+\\.?\\d*)",
+      "confidence_threshold": 0.9,
+      "properties": {
+        "extract_name": 1,
+        "extract_currency": 2,
+        "extract_value": 3
+      }
+    },
+    {
+      "pattern_id": "economic_term_dollar",
+      "name": "Economic Terms with Dollar Amounts",
+      "node_type": "EconomicTerm",
+      "method": "regex",
+      "pattern": "\\$([\\d,]+(?:\\.\\d{2})?)",
+      "confidence_threshold": 0.8,
+      "properties": {
+        "extract_value": 1,
+        "extract_currency": "USD"
+      }
+    },
+    {
+      "pattern_id": "timing_date",
+      "name": "Date-Based Timing",
+      "node_type": "TimingConcept",
+      "method": "regex",
+      "pattern": "\\b(\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}|\\d{1,2}\\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\\s+\\d{4})",
+      "confidence_threshold": 0.95,
+      "properties": {
+        "extract_date": 1,
+        "timing_type": "date"
+      }
+    },
+    {
+      "pattern_id": "timing_period",
+      "name": "Period-Based Timing",
+      "node_type": "TimingConcept",
+      "method": "regex",
+      "pattern": "\\b(\\d+)\\s+(days?|weeks?|months?|years?)\\b",
+      "confidence_threshold": 0.85,
+      "properties": {
+        "extract_duration": 1,
+        "extract_unit": 2,
+        "timing_type": "period"
+      }
+    },
+    {
+      "pattern_id": "qualifier_knowledge",
+      "name": "Knowledge Qualifiers",
+      "node_type": "Qualifier",
+      "method": "regex",
+      "pattern": "\\b(?:to\\s+the\\s+)?([A-Z][a-zA-Z\\s]+?)(?:'s|s')\\s+(?:actual\\s+)?knowledge\\b",
+      "confidence_threshold": 0.9,
+      "properties": {
+        "extract_party": 1,
+        "qualifier_type": "knowledge"
+      }
+    },
+    {
+      "pattern_id": "qualifier_material",
+      "name": "Materiality Qualifiers",
+      "node_type": "Qualifier",
+      "method": "regex",
+      "pattern": "\\b(material(?:ly)?|significant(?:ly)?|substantial(?:ly)?)\\b",
+      "confidence_threshold": 0.7,
+      "properties": {
+        "qualifier_type": "materiality"
+      }
+    },
+    {
+      "pattern_id": "legal_concept_breach",
+      "name": "Breach Concept",
+      "node_type": "LegalConcept",
+      "method": "regex",
+      "pattern": "\\bbreach(?:ed|es|ing)?\\b",
+      "confidence_threshold": 0.8,
+      "properties": {
+        "concept_name": "Breach"
+      }
+    },
+    {
+      "pattern_id": "legal_concept_default",
+      "name": "Default Concept",
+      "node_type": "LegalConcept",
+      "method": "regex",
+      "pattern": "\\bdefault\\b",
+      "confidence_threshold": 0.8,
+      "properties": {
+        "concept_name": "Default"
+      }
+    },
+    {
+      "pattern_id": "event_closing",
+      "name": "Closing Event",
+      "node_type": "EventConcept",
+      "method": "regex",
+      "pattern": "\\b[Cc]losing(?:\\s+[Dd]ate)?\\b",
+      "confidence_threshold": 0.9,
+      "properties": {
+        "event_type": "closing"
+      }
+    },
+    {
+      "pattern_id": "event_effective",
+      "name": "Effective Date Event",
+      "node_type": "EventConcept",
+      "method": "regex",
+      "pattern": "\\b[Ee]ffective\\s+[Dd]ate\\b",
+      "confidence_threshold": 0.9,
+      "properties": {
+        "event_type": "effective_date"
+      }
+    },
+    {
+      "pattern_id": "event_termination",
+      "name": "Termination Event",
+      "node_type": "EventConcept",
+      "method": "regex",
+      "pattern": "\\b[Tt]ermination\\b",
+      "confidence_threshold": 0.8,
+      "properties": {
+        "event_type": "termination"
+      }
+    }
+  ],
+  "relationship_patterns": [
+    {
+      "pattern_id": "party_to_document",
+      "name": "Party to Document",
+      "edge_type": "PARTY_TO",
+      "source_node_type": "Party",
+      "target_node_type": "Document",
+      "method": "rule_based",
+      "confidence_threshold": 1.0
+    },
+    {
+      "pattern_id": "obligated_to",
+      "name": "Party Obligated To Obligation",
+      "edge_type": "OBLIGATED_TO",
+      "source_node_type": "Party",
+      "target_node_type": "Obligation",
+      "method": "regex",
+      "pattern": "([A-Z][a-zA-Z\\s]+?)\\s+(?:shall|must)\\s+",
+      "confidence_threshold": 0.85
+    },
+    {
+      "pattern_id": "qualified_by_knowledge",
+      "name": "Qualified By Knowledge",
+      "edge_type": "QUALIFIED_BY",
+      "source_node_type": "Warranty",
+      "target_node_type": "Qualifier",
+      "method": "regex",
+      "pattern": "(?:to\\s+the\\s+)?knowledge",
+      "confidence_threshold": 0.85
+    }
+  ],
+  "priority_rules": {
+    "node_extraction_order": [
+      "party_between_and",
+      "defined_term_means",
+      "obligation_shall",
+      "economic_term_currency"
+    ]
+  },
+  "metadata": {
+    "author": "QLaws Contextual Intelligence System",
+    "created_at": "2025-11-29",
+    "purpose": "Universal base template for all legal documents",
+    "extensible": true
+  }
+}
+

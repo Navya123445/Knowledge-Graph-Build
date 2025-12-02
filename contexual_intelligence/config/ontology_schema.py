@@ -36,6 +36,7 @@ class NodeType(str, Enum):
     DEFINED_TERM = "DefinedTerm"  # Explicitly defined terms with definitions
     LEGAL_CONCEPT = "LegalConcept"  # Legal concepts (implicit or explicit)
     CONTEXTUAL_CONCEPT = "ContextualConcept"  # Contextual concepts (jurisdiction, scope, etc.)
+    META_CONCEPT = "MetaConcept"  # Meta-level concepts (structural concepts like "DefinedTerm", "Clause")
     
     # Economic and financial nodes
     ECONOMIC_TERM = "EconomicTerm"  # Economic terms (purchase price, adjustments, etc.)
@@ -740,6 +741,24 @@ class ContextualConceptNode:
 
 
 @dataclass
+class MetaConceptNode:
+    """MetaConcept node properties (meta-level structural concepts)"""
+    # Required fields
+    meta_concept_id: str
+    name: str  # e.g., "DefinedTerm", "Clause", "Schedule"
+    description: str  # Description of the meta-concept
+    # Optional fields
+    meta_type: Optional[str] = None  # "structural", "organizational", "procedural"
+    anchors_domain: Optional[str] = None  # Domain this concept anchors
+    # Base properties
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class ScheduleNode:
     """Schedule node properties (document schedules/appendices)"""
     # Required fields
@@ -972,6 +991,7 @@ ONTOLOGY_SCHEMA = {
         NodeType.DEFINED_TERM: DefinedTermNode,
         NodeType.LEGAL_CONCEPT: LegalConceptNode,
         NodeType.CONTEXTUAL_CONCEPT: ContextualConceptNode,
+        NodeType.META_CONCEPT: MetaConceptNode,
         NodeType.CONCEPT: ConceptNode,  # Generic fallback
         
         # Economic and financial nodes

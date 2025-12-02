@@ -137,7 +137,7 @@ class Neo4jClient:
         label: Optional[str] = None
     ) -> Optional[str]:
         """
-        Create a node in Neo4j.
+        Create a node in Neo4j using MERGE to prevent duplicates.
         
         Args:
             node_type: NodeType enum value
@@ -153,6 +153,32 @@ class Neo4jClient:
                 return None
         
         label = label or node_type.value
+        
+        # Map node types to their unique property names (based on constraints)
+        unique_property_map = {
+            "Matter": "matter_id",
+            "Document": "document_id",  # Also has doc_id, but document_id is primary
+            "Clause": "clause_id",
+            "DefinedTerm": "name",
+            "LegalConcept": "name",
+            "EconomicTerm": "name",
+            "Obligation": "obligation_id",
+            "ObligationSet": "obligation_set_id",
+            "Party": "party_id",
+            "LegalEntity": "entity_id",
+            "Qualifier": "qualifier_id",
+            "TimingConcept": "timing_id",
+            "EventConcept": "event_id",
+            "ContractualObject": "object_id",  # Use object_id for MERGE (each instance gets unique object_id)
+            "DeliverableObject": "deliverable_id",
+            "DecisionAtom": "atom_id",
+            "Policy": "policy_id",
+            "Condition": "condition_id",
+            "Indemnity": "indemnity_id",
+            "Warranty": "warranty_id",
+            "ContextualConcept": "name",  # Assuming name-based uniqueness
+            "MetaConcept": "name",
+        }
         
         try:
             # Serialize nested dictionaries (like metadata) to JSON strings
@@ -171,23 +197,72 @@ class Neo4jClient:
                 else:
                     serialized_properties[key] = value
             
+            # Determine unique property for MERGE
+            unique_prop = unique_property_map.get(label, "id")  # Default to "id" if not mapped
+            
+            # Check if unique property exists in properties
+            if unique_prop not in serialized_properties:
+                # Fallback: try to find a unique property
+                if "name" in serialized_properties:
+                    unique_prop = "name"
+                elif "id" in serialized_properties:
+                    unique_prop = "id"
+                else:
+                    # If no unique property found, use CREATE (original behavior)
+                    logger.warning(f"No unique property found for {label}, using CREATE instead of MERGE")
+                    with self.driver.session(database=self.database) as session:
+                        props_str = ", ".join([f"{k}: ${k}" for k in serialized_properties.keys()])
+                        query = f"CREATE (n:{label} {{{props_str}}}) RETURN n.id as id"
+                        result = session.run(query, serialized_properties)
+                        record = result.single()
+                        if record:
+                            node_id = record["id"]
+                            logger.debug(f"Created {label} node: {node_id}")
+                            return node_id
+                        return None
+            
             with self.driver.session(database=self.database) as session:
-                # Build Cypher query
+                # Use MERGE to create or get existing node based on unique property
+                # ON CREATE sets all properties when node is created
+                # ON MATCH updates properties if node already exists
                 props_str = ", ".join([f"{k}: ${k}" for k in serialized_properties.keys()])
-                query = f"CREATE (n:{label} {{{props_str}}}) RETURN n.id as id"
+                query = f"""
+                    MERGE (n:{label} {{{unique_prop}: ${unique_prop}}})
+                    ON CREATE SET n += {{{props_str}}}
+                    ON MATCH SET n += {{{props_str}}}
+                    RETURN n.id as id
+                """
                 
                 result = session.run(query, serialized_properties)
                 record = result.single()
                 
                 if record:
                     node_id = record["id"]
-                    logger.debug(f"Created {label} node: {node_id}")
+                    logger.debug(f"Merged {label} node: {node_id} (unique: {unique_prop}={serialized_properties.get(unique_prop)})")
                     return node_id
                 else:
-                    logger.warning(f"Failed to create {label} node: No ID returned")
+                    logger.warning(f"Failed to merge {label} node: No ID returned")
                     return None
                     
         except Exception as e:
+            # Check if it's a constraint violation (node already exists)
+            error_str = str(e)
+            if "already exists" in error_str.lower() or "constraint" in error_str.lower():
+                # Try to get existing node
+                try:
+                    unique_prop = unique_property_map.get(label, "id")
+                    if unique_prop in properties:
+                        with self.driver.session(database=self.database) as session:
+                            query = f"MATCH (n:{label} {{{unique_prop}: ${unique_prop}}}) RETURN n.id as id"
+                            result = session.run(query, {unique_prop: properties[unique_prop]})
+                            record = result.single()
+                            if record:
+                                node_id = record["id"]
+                                logger.debug(f"Node {label} already exists: {node_id}")
+                                return node_id
+                except Exception as e2:
+                    logger.debug(f"Could not retrieve existing node: {e2}")
+            
             logger.error(f"Error creating {label} node: {e}")
             return None
     

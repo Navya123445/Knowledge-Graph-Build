@@ -10,6 +10,7 @@ from services.ontology.neo4j_client import Neo4jClient
 from config.ontology_schema import NodeType, EdgeType, DecisionAtomNode, DocumentNode
 from config.schemas import DecisionAtom
 import logging
+import re
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
@@ -442,13 +443,17 @@ class OntologyService:
             DecisionAtom object or None if conversion fails
         """
         try:
-            # Parse value based on value_type
+            # Parse value based on value_type with enhanced monetary extraction
             value = node_data.get("value")
             value_type = node_data.get("value_type", "string")
             
             # Convert value to appropriate type
             if value_type == "float":
-                value = float(value) if value else None
+                if isinstance(value, str):
+                    # Enhanced: Extract monetary value from string
+                    value = self._extract_monetary_value(value)
+                else:
+                    value = float(value) if value else None
             elif value_type == "int":
                 value = int(value) if value else None
             elif value_type == "boolean":
@@ -492,8 +497,54 @@ class OntologyService:
             )
             
             return decision_atom
-            
         except Exception as e:
-            logger.warning(f"Error converting node to DecisionAtom: {e}. Node data: {node_data}")
+            logger.warning(f"Error converting node to DecisionAtom: {e}")
+            return None
+    
+    def _extract_monetary_value(self, value_str: str) -> Optional[float]:
+        """
+        Extract monetary value from string with enhanced pattern matching.
+        
+        Handles formats like:
+        - "EUR 107,500,000.00" → 107500000.0
+        - "Enterprise Value EUR 107,500,000" → 107500000.0
+        - "107.5 million" → 107500000.0
+        - "107,500,000" → 107500000.0
+        """
+        if not value_str or not isinstance(value_str, str):
+            return None
+        
+        try:
+            # Pattern 1: Currency code + number (EUR 107,500,000.00)
+            money_pattern = r'(EUR|USD|GBP|CHF)\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)'
+            match = re.search(money_pattern, value_str, re.IGNORECASE)
+            if match:
+                amount_str = match.group(2).replace(',', '')
+                return float(amount_str)
+            
+            # Pattern 2: Enterprise Value format
+            enterprise_pattern = r'Enterprise\s+Value\s+(EUR|USD|GBP|CHF)\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)'
+            match = re.search(enterprise_pattern, value_str, re.IGNORECASE)
+            if match:
+                amount_str = match.group(2).replace(',', '')
+                return float(amount_str)
+            
+            # Pattern 3: Million suffix (107.5 million)
+            million_pattern = r'(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(?:million|Million|M\b)'
+            match = re.search(million_pattern, value_str, re.IGNORECASE)
+            if match:
+                amount_str = match.group(1).replace(',', '')
+                return float(amount_str) * 1000000
+            
+            # Pattern 4: Simple number with commas
+            number_match = re.search(r'(\d{1,3}(?:,\d{3})*(?:\.\d+)?)', value_str)
+            if number_match:
+                amount_str = number_match.group(1).replace(',', '')
+                return float(amount_str)
+            
+            # Fallback: Simple number extraction
+            number_match = re.search(r'[\d.]+', value_str)
+            return float(number_match.group()) if number_match else None
+        except (ValueError, TypeError):
             return None
 

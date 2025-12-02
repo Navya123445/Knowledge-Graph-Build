@@ -48,6 +48,12 @@ htmlcov/
 .tox/
 test_results/
 *.cover
+# Test result files
+**/latest_test_results_*.json
+**/test_report_*.json
+**/zephyr_spa_full_test_report_*.json
+**/zephyr_spa_full_test_*.log
+**/ZEPHYR_FINAL_TEST_SUMMARY.txt
 
 # ============================================================================
 # qlaws-graph specific exclusions
@@ -96,10 +102,20 @@ docker-compose.override.yml
 # But allow example/sample files if needed
 !**/examples/*.pdf
 !**/samples/*.pdf
+# Exclude test data CSV files
+**/Zephyr_Ontology_Phase1*.csv
 
 # Credentials and secrets
 credentials/
 *.json
+# But allow config JSON files
+!**/config/*.json
+!**/*config*.json
+!**/base_ontology_template.json
+# Exclude test result JSON files
+**/latest_test_results_*.json
+**/test_report_*.json
+**/zephyr_spa_full_test_report_*.json
 *.key
 *.pem
 secrets/
