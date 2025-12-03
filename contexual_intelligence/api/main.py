@@ -9,7 +9,7 @@ REST API endpoints for:
 - Decision Trace retrieval
 """
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Header
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from typing import List, Optional, Dict, Any
@@ -17,6 +17,8 @@ from pydantic import BaseModel
 import logging
 import os
 import tempfile
+import sys
+from pathlib import Path
 
 # Import services
 from services.matter.matter_service import MatterService
@@ -29,7 +31,31 @@ from services.provenance.provenance_service import ProvenanceService
 from config.schemas import DecisionAtom
 from config.ontology_schema import MatterNode, DocumentNode
 
+# Import authentication from qlaws-multi-tenant integration
+from api.auth import get_authenticated_user, get_optional_auth, require_permission
+
 logger = logging.getLogger(__name__)
+
+# Add qlaws-multi-tenant to path for middleware
+qlaws_multi_tenant_path = Path(__file__).parent.parent.parent / "qlaws-mulit-tenant"
+if str(qlaws_multi_tenant_path) not in sys.path:
+    sys.path.insert(0, str(qlaws_multi_tenant_path))
+
+# Try to import tenant context middleware
+try:
+    from app.dependencies.rls import tenant_context_middleware
+    TENANT_MIDDLEWARE_AVAILABLE = True
+except ImportError:
+    logger.warning("qlaws-multi-tenant tenant middleware not available, using fallback")
+    TENANT_MIDDLEWARE_AVAILABLE = False
+    
+    async def tenant_context_middleware(request: Request, call_next):
+        """Fallback middleware that extracts tenant from headers"""
+        tenant_id = request.headers.get("X-Tenant-ID")
+        if tenant_id:
+            request.state.tenant_id = tenant_id
+        response = await call_next(request)
+        return response
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -46,6 +72,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Tenant context middleware (from qlaws-multi-tenant)
+# This extracts tenant_id from JWT or X-Tenant-ID header
+app.middleware("http")(tenant_context_middleware)
 
 # Initialize services
 matter_service = MatterService()
@@ -87,28 +117,10 @@ class GenerateDraftResponse(BaseModel):
 
 
 # ============================================================================
-# Authentication (Basic API Key)
+# Authentication (Integrated with qlaws-multi-tenant)
 # ============================================================================
-
-async def get_tenant_id(
-    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
-    x_tenant_id: Optional[str] = Header(None, alias="X-Tenant-ID")
-) -> str:
-    """
-    Extract tenant ID from request headers.
-    
-    For prototype: Simple API key check (in production, use proper JWT/auth)
-    """
-    # Basic API key validation (prototype)
-    api_key = os.getenv("API_KEY", "dev-key-123")
-    
-    if x_api_key and x_api_key == api_key:
-        return x_tenant_id or "default"
-    elif not x_api_key:
-        # Allow requests without API key for prototype
-        return x_tenant_id or "default"
-    else:
-        raise HTTPException(status_code=401, detail="Invalid API key")
+# Authentication is now handled by get_authenticated_user from api.auth
+# which integrates with qlaws-multi-tenant JWT system
 
 
 # ============================================================================
@@ -154,13 +166,16 @@ async def health_check():
 # Matter Management Endpoints
 # ============================================================================
 
-@app.post("/matters", response_model=Dict[str, Any])
+@app.post("/matters", response_model=Dict[str, Any],
+    dependencies=[Depends(require_permission("matter.create"))])
 async def create_matter(
     request: CreateMatterRequest,
-    tenant_id: str = Depends(get_tenant_id)
+    user_context: dict = Depends(get_authenticated_user)
 ):
     """
     Create a new matter.
+    
+    Requires: matter.create permission
     
     Request body:
     - matter_id: Unique matter identifier
@@ -168,11 +183,15 @@ async def create_matter(
     - client_id: Optional client identifier
     """
     try:
+        # Use authenticated tenant_id from JWT
+        tenant_id = str(user_context["tenant_id"])
+        
         matter_node = matter_service.create_matter(
             matter_id=request.matter_id,
-            tenant_id=request.tenant_id or tenant_id,
+            tenant_id=tenant_id,
             name=request.name,
-            client_id=request.client_id
+            client_id=request.client_id,
+            created_by=str(user_context["user_id"])  # Track creator
         )
         
         if not matter_node:
@@ -191,14 +210,31 @@ async def create_matter(
         raise HTTPException(status_code=500, detail=f"Error creating matter: {str(e)}")
 
 
-@app.get("/matters/{matter_id}")
-async def get_matter(matter_id: str):
-    """Get matter details"""
+@app.get("/matters/{matter_id}",
+    dependencies=[Depends(require_permission("matter.read"))])
+async def get_matter(
+    matter_id: str,
+    user_context: dict = Depends(get_authenticated_user)
+):
+    """
+    Get matter details.
+    
+    Requires: matter.read permission
+    Enforces tenant isolation - users can only access matters from their tenant.
+    """
     try:
-        matter = matter_service.get_matter(matter_id)
+        tenant_id = str(user_context["tenant_id"])
+        matter = matter_service.get_matter(matter_id, tenant_id=tenant_id)
         
         if not matter:
             raise HTTPException(status_code=404, detail=f"Matter {matter_id} not found")
+        
+        # Verify tenant isolation
+        if matter.tenant_id != tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: Matter belongs to different tenant"
+            )
         
         return {
             "matter_id": matter.matter_id,
@@ -219,14 +255,17 @@ async def get_matter(matter_id: str):
 # Document Management Endpoints
 # ============================================================================
 
-@app.post("/matters/{matter_id}/documents", response_model=UploadDocumentResponse)
+@app.post("/matters/{matter_id}/documents", response_model=UploadDocumentResponse,
+    dependencies=[Depends(require_permission("document.upload"))])
 async def upload_document(
     matter_id: str,
     file: UploadFile = File(...),
-    tenant_id: str = Depends(get_tenant_id)
+    user_context: dict = Depends(get_authenticated_user)
 ):
     """
     Upload and ingest a document (LOI, SPA, etc.).
+    
+    Requires: document.upload permission
     
     This endpoint:
     1. Saves the uploaded file
@@ -235,6 +274,16 @@ async def upload_document(
     4. Returns document information
     """
     try:
+        tenant_id = str(user_context["tenant_id"])
+        
+        # Verify matter belongs to user's tenant
+        matter = matter_service.get_matter(matter_id, tenant_id=tenant_id)
+        if not matter or matter.tenant_id != tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: Matter not found or belongs to different tenant"
+            )
+        
         # Save uploaded file temporarily
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
             content = await file.read()
@@ -270,17 +319,37 @@ async def upload_document(
             if os.path.exists(tmp_file_path):
                 os.unlink(tmp_file_path)
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error uploading document: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error uploading document: {str(e)}")
 
 
-@app.get("/matters/{matter_id}/documents")
-async def list_documents(matter_id: str):
-    """List all documents for a matter"""
+@app.get("/matters/{matter_id}/documents",
+    dependencies=[Depends(require_permission("document.read"))])
+async def list_documents(
+    matter_id: str,
+    user_context: dict = Depends(get_authenticated_user)
+):
+    """
+    List all documents for a matter.
+    
+    Requires: document.read permission
+    """
     try:
+        tenant_id = str(user_context["tenant_id"])
+        
+        # Verify matter belongs to user's tenant
+        matter = matter_service.get_matter(matter_id, tenant_id=tenant_id)
+        if not matter or matter.tenant_id != tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: Matter not found or belongs to different tenant"
+            )
+        
         documents = document_service.list_documents(
-            tenant_id="default",
+            tenant_id=tenant_id,
             matter_id=matter_id
         )
         
@@ -297,6 +366,8 @@ async def list_documents(matter_id: str):
             ]
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error listing documents: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error listing documents: {str(e)}")
@@ -306,15 +377,31 @@ async def list_documents(matter_id: str):
 # Deal Facts (Decision Atoms) Endpoints
 # ============================================================================
 
-@app.get("/matters/{matter_id}/deal_facts")
-async def get_deal_facts(matter_id: str):
+@app.get("/matters/{matter_id}/deal_facts",
+    dependencies=[Depends(require_permission("matter.read"))])
+async def get_deal_facts(
+    matter_id: str,
+    user_context: dict = Depends(get_authenticated_user)
+):
     """
     Get all Decision Atoms (Deal Facts) for a matter.
+    
+    Requires: matter.read permission
     
     Returns list of Decision Atoms that can be displayed in the Deal Facts panel.
     """
     try:
-        decision_atoms = ontology_service.get_matter_deal_facts(matter_id)
+        tenant_id = str(user_context["tenant_id"])
+        
+        # Verify matter belongs to user's tenant
+        matter = matter_service.get_matter(matter_id, tenant_id=tenant_id)
+        if not matter or matter.tenant_id != tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: Matter not found or belongs to different tenant"
+            )
+        
+        decision_atoms = ontology_service.get_matter_deal_facts(matter_id, tenant_id=tenant_id)
         
         return {
             "matter_id": matter_id,
@@ -334,6 +421,8 @@ async def get_deal_facts(matter_id: str):
             "count": len(decision_atoms)
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error getting deal facts: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error getting deal facts: {str(e)}")
@@ -370,27 +459,44 @@ async def update_decision_atom(
 # Draft Generation Endpoints
 # ============================================================================
 
-@app.post("/matters/{matter_id}/draft/indemnity", response_model=GenerateDraftResponse)
+@app.post("/matters/{matter_id}/draft/indemnity", response_model=GenerateDraftResponse,
+    dependencies=[Depends(require_permission("draft.generate"))])
 async def generate_indemnity_draft(
     matter_id: str,
-    request: GenerateDraftRequest
+    request: GenerateDraftRequest,
+    user_context: dict = Depends(get_authenticated_user)
 ):
     """
     Generate SPA indemnity section draft from LOI Decision Atoms.
+    
+    Requires: draft.generate permission
     
     This endpoint:
     1. Gets Decision Atoms from source document or matter
     2. Checks policies
     3. Finds precedents
     4. Generates draft
-    5. Logs provenance
+    5. Logs provenance with user context
     """
     try:
-        logger.info(f"Generating indemnity draft for matter: {matter_id}")
+        tenant_id = str(user_context["tenant_id"])
+        user_id = str(user_context["user_id"])
+        
+        # Verify matter belongs to user's tenant
+        matter = matter_service.get_matter(matter_id, tenant_id=tenant_id)
+        if not matter or matter.tenant_id != tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: Matter not found or belongs to different tenant"
+            )
+        
+        logger.info(f"Generating indemnity draft for matter: {matter_id} by user: {user_id}")
         
         result = draft_generator.generate_indemnity_draft(
             matter_id=matter_id,
-            source_document_id=request.source_document_id
+            source_document_id=request.source_document_id,
+            tenant_id=tenant_id,
+            user_id=user_id  # For provenance tracking
         )
         
         return GenerateDraftResponse(
@@ -399,6 +505,8 @@ async def generate_indemnity_draft(
             metadata=result["metadata"]
         )
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error generating draft: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error generating draft: {str(e)}")
@@ -471,20 +579,26 @@ async def get_matter_traces(matter_id: str):
 # Policy Endpoints
 # ============================================================================
 
-@app.post("/policies/evaluate")
+@app.post("/policies/evaluate",
+    dependencies=[Depends(require_permission("policy.evaluate"))])
 async def evaluate_policies(
     decision_atoms: List[Dict[str, Any]],
-    industry: Optional[str] = None
+    industry: Optional[str] = None,
+    user_context: dict = Depends(get_authenticated_user)
 ):
     """
-    Evaluate Decision Atoms against policies.
+    Evaluate Decision Atoms against tenant-specific policies.
+    
+    Requires: policy.evaluate permission
     
     Request body: List of Decision Atoms
-    Returns: List of policy violations
+    Returns: List of policy violations based on tenant's firm playbooks
     """
     try:
         from services.ontology.policy_engine import PolicyEngine
         from config.schemas import DecisionAtom
+        
+        tenant_id = str(user_context["tenant_id"])
         
         # Convert dicts to DecisionAtom objects
         atoms = []
@@ -500,7 +614,12 @@ async def evaluate_policies(
             atoms.append(atom)
         
         policy_engine = PolicyEngine()
-        violations = policy_engine.evaluate_policy(atoms, industry=industry)
+        # Pass tenant_id for tenant-specific policy evaluation
+        violations = policy_engine.evaluate_policy(
+            atoms, 
+            industry=industry,
+            tenant_id=tenant_id  # For tenant-specific policies
+        )
         
         return {
             "violations": [
@@ -516,6 +635,8 @@ async def evaluate_policies(
             "count": len(violations)
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error evaluating policies: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error evaluating policies: {str(e)}")

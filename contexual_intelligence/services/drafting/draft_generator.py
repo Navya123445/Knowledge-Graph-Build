@@ -56,7 +56,9 @@ class DraftGenerator:
     def generate_indemnity_draft(
         self,
         matter_id: str,
-        source_document_id: Optional[str] = None
+        source_document_id: Optional[str] = None,
+        tenant_id: Optional[str] = None,
+        user_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate SPA indemnity section draft from LOI Decision Atoms.
@@ -66,6 +68,8 @@ class DraftGenerator:
         Args:
             matter_id: Matter identifier
             source_document_id: Optional source document ID (if None, uses all Decision Atoms from matter)
+            tenant_id: Optional tenant identifier for tenant-specific policies and isolation
+            user_id: Optional user identifier for provenance tracking
         
         Returns:
             Dictionary with:
@@ -73,7 +77,7 @@ class DraftGenerator:
             - decision_atoms_used: List of Decision Atoms used
             - metadata: Generation metadata (timestamp, source, etc.)
         """
-        logger.info(f"Generating indemnity draft for matter: {matter_id}")
+        logger.info(f"Generating indemnity draft for matter: {matter_id} (tenant: {tenant_id}, user: {user_id})")
         
         try:
             # Step 1: Get Decision Atoms from source document or matter
@@ -82,16 +86,19 @@ class DraftGenerator:
                 decision_atoms = self.ontology_service.get_document_terms(source_document_id)
             else:
                 logger.info(f"Getting all Decision Atoms from matter: {matter_id}")
-                decision_atoms = self.ontology_service.get_matter_deal_facts(matter_id)
+                decision_atoms = self.ontology_service.get_matter_deal_facts(matter_id, tenant_id=tenant_id)
             
             if not decision_atoms:
                 logger.warning(f"No Decision Atoms found for matter {matter_id}. Generating generic draft.")
                 # Still generate draft, but with placeholder note
                 decision_atoms = []
             
-            # Step 2: Check Decision Atoms against policies
+            # Step 2: Check Decision Atoms against policies (tenant-specific if tenant_id provided)
             logger.info("Checking Decision Atoms against policies...")
-            policy_violations = self.policy_engine.evaluate_policy(decision_atoms)
+            policy_violations = self.policy_engine.evaluate_policy(
+                decision_atoms,
+                tenant_id=tenant_id  # Pass tenant_id for tenant-specific policies
+            )
             
             # Step 3: Detect clause dependencies and inconsistencies
             logger.info("Detecting clause dependencies...")

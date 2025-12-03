@@ -38,7 +38,8 @@ class MatterService:
         name: str,
         client_id: Optional[str] = None,
         status: str = "active",
-        description: Optional[str] = None
+        description: Optional[str] = None,
+        created_by: Optional[str] = None
     ) -> Optional[MatterNode]:
         """
         Create a new Matter node.
@@ -73,6 +74,7 @@ class MatterService:
                 "description": description,
                 "created_at": now,
                 "updated_at": now,
+                "created_by": created_by,  # Track creator
                 "metadata": {}
             }
             
@@ -90,23 +92,34 @@ class MatterService:
             logger.error(f"Error creating matter {matter_id}: {e}")
             return None
     
-    def get_matter(self, matter_id: str) -> Optional[MatterNode]:
+    def get_matter(self, matter_id: str, tenant_id: Optional[str] = None) -> Optional[MatterNode]:
         """
-        Get a Matter node by matter_id.
+        Get a Matter node by matter_id with optional tenant isolation.
         
         Args:
             matter_id: Matter identifier
+            tenant_id: Optional tenant identifier for isolation (if provided, enforces tenant filter)
         
         Returns:
             MatterNode if found, None otherwise
         """
         try:
-            query = """
-                MATCH (m:Matter {matter_id: $matter_id})
-                RETURN m
-            """
+            if tenant_id:
+                # Enforce tenant isolation
+                query = """
+                    MATCH (m:Matter {matter_id: $matter_id, tenant_id: $tenant_id})
+                    RETURN m
+                """
+                params = {"matter_id": matter_id, "tenant_id": tenant_id}
+            else:
+                # No tenant filter (for backward compatibility)
+                query = """
+                    MATCH (m:Matter {matter_id: $matter_id})
+                    RETURN m
+                """
+                params = {"matter_id": matter_id}
             
-            results = self.neo4j.query(query, {"matter_id": matter_id})
+            results = self.neo4j.query(query, params)
             
             if results and len(results) > 0:
                 matter_data = results[0]["m"]
@@ -114,7 +127,7 @@ class MatterService:
                 matter_props = dict(matter_data)
                 return MatterNode(**matter_props)
             else:
-                logger.debug(f"Matter not found: {matter_id}")
+                logger.debug(f"Matter not found: {matter_id} (tenant: {tenant_id})")
                 return None
                 
         except Exception as e:

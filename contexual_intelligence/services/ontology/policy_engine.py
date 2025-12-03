@@ -68,24 +68,30 @@ class PolicyEngine:
         decision_atoms: List[DecisionAtom],
         policy_rules: Optional[List[PolicyRule]] = None,
         industry: Optional[str] = None,
-        deal_size: Optional[float] = None
+        deal_size: Optional[float] = None,
+        tenant_id: Optional[str] = None
     ) -> List[PolicyViolation]:
         """
-        Evaluate Decision Atoms against policy rules.
+        Evaluate Decision Atoms against policy rules with optional tenant-specific policies.
         
         Args:
             decision_atoms: List of Decision Atoms to evaluate
             policy_rules: Optional list of custom policy rules (defaults to built-in policies)
             industry: Optional industry filter (e.g., "Healthcare")
             deal_size: Optional deal size for size-based policies
+            tenant_id: Optional tenant identifier for tenant-specific policies
         
         Returns:
             List of PolicyViolation objects
         """
-        logger.info(f"Evaluating {len(decision_atoms)} Decision Atoms against policies")
+        logger.info(f"Evaluating {len(decision_atoms)} Decision Atoms against policies (tenant: {tenant_id})")
         
         violations = []
         rules = policy_rules or self.policies
+        
+        # Filter policies by tenant_id if provided
+        if tenant_id:
+            rules = [r for r in rules if r.tenant_id == tenant_id or r.tenant_id == "default"]
         
         # Filter policies by scope
         applicable_policies = self._filter_policies_by_scope(rules, industry)

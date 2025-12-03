@@ -31,6 +31,9 @@ PyPDF2>=3.0.0
 # DOCX Processing
 python-docx>=1.1.0
 
+# PDF Generation
+reportlab>=4.0.0
+
 # Token Counting
 tiktoken>=0.5.0
 
@@ -100,3 +103,18 @@ google-api-python-client>=2.100.0
 
 # Microsoft Outlook API
 msal>=1.25.0
+
+# ============================================================================
+# QLaws Multi-Tenant Integration (Auth & RBAC)
+# ============================================================================
+
+# JWT & Security
+python-jose[cryptography]>=3.3.0
+passlib[bcrypt]>=1.7.4
+pydantic-settings>=2.0.0
+
+# Database (for tenant isolation)
+asyncpg>=0.28.0
+
+# Redis (for caching)
+redis>=5.0.0

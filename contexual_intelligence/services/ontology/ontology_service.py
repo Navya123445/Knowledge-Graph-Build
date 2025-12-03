@@ -36,34 +36,48 @@ class OntologyService:
         """
         self.neo4j = neo4j_client or Neo4jClient()
     
-    def get_matter_deal_facts(self, matter_id: str) -> List[DecisionAtom]:
+    def get_matter_deal_facts(self, matter_id: str, tenant_id: Optional[str] = None) -> List[DecisionAtom]:
         """
-        Get all Decision Atoms (Deal Facts) for a matter.
+        Get all Decision Atoms (Deal Facts) for a matter with optional tenant isolation.
         
         This returns all Decision Atoms across all documents in the matter.
         Used for the Deal Facts panel in the UI.
         
         Args:
             matter_id: Matter identifier
+            tenant_id: Optional tenant identifier for isolation
         
         Returns:
             List of DecisionAtom objects (Pydantic models)
         """
-        logger.info(f"Getting Deal Facts for matter: {matter_id}")
+        logger.info(f"Getting Deal Facts for matter: {matter_id} (tenant: {tenant_id})")
         
         try:
             # Query: Get all DecisionAtom nodes connected to this matter
             # Path: Matter -> Document -> Clause -> DecisionAtom
-            query = """
-            MATCH (m:Matter {matter_id: $matter_id})
-            MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)
-            MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
-            MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(a:DecisionAtom)
-            RETURN a
-            ORDER BY a.name, a.created_at
-            """
+            if tenant_id:
+                # Enforce tenant isolation
+                query = """
+                MATCH (m:Matter {matter_id: $matter_id, tenant_id: $tenant_id})
+                MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)
+                MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
+                MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(a:DecisionAtom)
+                RETURN a
+                ORDER BY a.name, a.created_at
+                """
+                params = {"matter_id": matter_id, "tenant_id": tenant_id}
+            else:
+                query = """
+                MATCH (m:Matter {matter_id: $matter_id})
+                MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)
+                MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
+                MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(a:DecisionAtom)
+                RETURN a
+                ORDER BY a.name, a.created_at
+                """
+                params = {"matter_id": matter_id}
             
-            results = self.neo4j.query(query, {"matter_id": matter_id})
+            results = self.neo4j.query(query, params)
             
             decision_atoms = []
             for record in results:
