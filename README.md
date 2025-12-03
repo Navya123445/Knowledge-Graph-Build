@@ -14,6 +14,15 @@ Together, they form a complete multi-tenant legal tech platform for document ana
 
 ## 📋 Prerequisites
 
+Recommendation
+Create a master .env.example in the root or update the README to clarify:
+Start with contexual_intelligence/env.example as the master template
+Copy it to both folders
+Customize each .env file for its specific needs
+Ensure JWT_SECRET_KEY matches between both
+The contexual_intelligence/env.example file is the most complete and should be the reference for new users.
+
+
 ### Required Software
 
 - **Docker Desktop** (for PostgreSQL, Redis, Neo4j)
@@ -697,6 +706,4 @@ For issues or questions:
 3. Check integration documentation in `contexual_intelligence/INTEGRATION_SUMMARY.md`
 
 ---
-
-**Happy Testing! 🚀**
 
