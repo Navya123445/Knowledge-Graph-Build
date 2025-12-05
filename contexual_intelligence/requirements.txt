@@ -1,0 +1,120 @@
+# ============================================================================
+# Core Dependencies
+# ============================================================================
+
+# Environment & Configuration
+python-dotenv>=1.0.0
+
+# Data Models & Validation
+pydantic>=2.5.0
+
+# Utilities
+python-dateutil>=2.8.0
+tqdm>=4.66.0
+requests>=2.31.0
+
+# ============================================================================
+# API Framework
+# ============================================================================
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+python-multipart>=0.0.6
+
+# ============================================================================
+# Document Processing
+# ============================================================================
+
+# PDF Processing
+pdfplumber>=0.10.0
+PyPDF2>=3.0.0
+
+# DOCX Processing
+python-docx>=1.1.0
+
+# PDF Generation
+reportlab>=4.0.0
+
+# Token Counting
+tiktoken>=0.5.0
+
+# Date Parsing
+dateparser>=1.2.0
+
+# ============================================================================
+# Database & Storage
+# ============================================================================
+
+# Graph Database (Neo4j)
+neo4j>=5.14.0
+
+# Relational Database (Postgres)
+psycopg2-binary>=2.9.9
+
+# Vector Database (Weaviate)
+weaviate-client>=4.0.0
+
+# ============================================================================
+# LLM Providers
+# ============================================================================
+
+# OpenAI (Primary)
+openai>=1.12.0
+
+# Anthropic Claude (Optional)
+anthropic>=0.18.0
+
+# Cohere (Optional)
+cohere>=4.37.0
+
+# ============================================================================
+# NLP & Text Processing (Optional - for advanced extraction)
+# ============================================================================
+
+# spaCy (for NER and advanced NLP)
+spacy>=3.7.0
+# Note: After installing, run: python -m spacy download en_core_web_lg
+
+# Transformers (for advanced NLP tasks)
+transformers>=4.35.0
+sentence-transformers>=2.2.0
+
+# ============================================================================
+# Data Processing (Optional - for table extraction and analysis)
+# ============================================================================
+
+# Table Extraction
+tabula-py>=2.8.0
+
+# Data Analysis
+pandas>=2.1.0
+openpyxl>=3.1.0
+
+# HTML Parsing
+beautifulsoup4>=4.12.0
+
+# ============================================================================
+# OAuth & Email Integration (Optional - for email ingestion)
+# ============================================================================
+
+# Gmail API
+google-auth>=2.25.0
+google-auth-oauthlib>=1.2.0
+google-api-python-client>=2.100.0
+
+# Microsoft Outlook API
+msal>=1.25.0
+
+# ============================================================================
+# QLaws Multi-Tenant Integration (Auth & RBAC)
+# ============================================================================
+
+# JWT & Security
+python-jose[cryptography]>=3.3.0
+passlib[bcrypt]>=1.7.4
+pydantic-settings>=2.0.0
+
+# Database (for tenant isolation)
+asyncpg>=0.28.0
+
+# Redis (for caching)
+redis>=5.0.0

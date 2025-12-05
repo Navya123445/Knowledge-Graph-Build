@@ -1,0 +1,564 @@
+"""
+Ontology Service
+
+Provides high-level query methods for the Matter Graph.
+Handles queries for Decision Atoms, documents, and matter context.
+"""
+
+from typing import List, Dict, Any, Optional
+from services.ontology.neo4j_client import Neo4jClient
+from config.ontology_schema import NodeType, EdgeType, DecisionAtomNode, DocumentNode
+from config.schemas import DecisionAtom
+import logging
+import re
+from datetime import datetime
+
+logger = logging.getLogger(__name__)
+
+
+class OntologyService:
+    """
+    High-level service for querying the Matter Graph.
+    
+    Provides methods to:
+    - Get Decision Atoms (Deal Facts) for a matter
+    - Get Decision Atoms from a document
+    - Find precedent documents based on Decision Atoms
+    - Get matter context (documents, parties, etc.)
+    """
+    
+    def __init__(self, neo4j_client: Optional[Neo4jClient] = None):
+        """
+        Initialize Ontology Service.
+        
+        Args:
+            neo4j_client: Optional Neo4jClient instance
+        """
+        self.neo4j = neo4j_client or Neo4jClient()
+    
+    def get_matter_deal_facts(self, matter_id: str, tenant_id: Optional[str] = None) -> List[DecisionAtom]:
+        """
+        Get all Decision Atoms (Deal Facts) for a matter with optional tenant isolation.
+        
+        This returns all Decision Atoms across all documents in the matter.
+        Used for the Deal Facts panel in the UI.
+        
+        Args:
+            matter_id: Matter identifier
+            tenant_id: Optional tenant identifier for isolation
+        
+        Returns:
+            List of DecisionAtom objects (Pydantic models)
+        """
+        logger.info(f"Getting Deal Facts for matter: {matter_id} (tenant: {tenant_id})")
+        
+        try:
+            # Query: Get all DecisionAtom nodes connected to this matter
+            # Path: Matter -> Document -> Clause -> DecisionAtom
+            if tenant_id:
+                # Enforce tenant isolation
+                query = """
+                MATCH (m:Matter {matter_id: $matter_id, tenant_id: $tenant_id})
+                MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)
+                MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
+                MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(a:DecisionAtom)
+                RETURN a
+                ORDER BY a.name, a.created_at
+                """
+                params = {"matter_id": matter_id, "tenant_id": tenant_id}
+            else:
+                query = """
+                MATCH (m:Matter {matter_id: $matter_id})
+                MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)
+                MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
+                MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(a:DecisionAtom)
+                RETURN a
+                ORDER BY a.name, a.created_at
+                """
+                params = {"matter_id": matter_id}
+            
+            results = self.neo4j.query(query, params)
+            
+            decision_atoms = []
+            for record in results:
+                atom_data = record.get("a", {})
+                if atom_data:
+                    # Convert Neo4j node to DecisionAtom Pydantic model
+                    decision_atom = self._node_to_decision_atom(atom_data)
+                    if decision_atom:
+                        decision_atoms.append(decision_atom)
+            
+            logger.info(f"Found {len(decision_atoms)} Decision Atoms for matter {matter_id}")
+            return decision_atoms
+            
+        except Exception as e:
+            logger.error(f"Error getting Deal Facts for matter {matter_id}: {e}", exc_info=True)
+            return []
+    
+    def get_document_terms(self, document_id: str) -> List[DecisionAtom]:
+        """
+        Get all Decision Atoms from a specific document.
+        
+        Args:
+            document_id: Document identifier
+        
+        Returns:
+            List of DecisionAtom objects from the document
+        """
+        logger.info(f"Getting Decision Atoms from document: {document_id}")
+        
+        try:
+            # Query: Get all DecisionAtom nodes connected to this document
+            query = """
+            MATCH (d:Document {document_id: $document_id})
+            MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
+            MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(a:DecisionAtom)
+            RETURN a
+            ORDER BY a.name, a.created_at
+            """
+            
+            results = self.neo4j.query(query, {"document_id": document_id})
+            
+            decision_atoms = []
+            for record in results:
+                atom_data = record.get("a", {})
+                if atom_data:
+                    decision_atom = self._node_to_decision_atom(atom_data)
+                    if decision_atom:
+                        decision_atoms.append(decision_atom)
+            
+            logger.info(f"Found {len(decision_atoms)} Decision Atoms in document {document_id}")
+            return decision_atoms
+            
+        except Exception as e:
+            logger.error(f"Error getting Decision Atoms from document {document_id}: {e}", exc_info=True)
+            return []
+    
+    def find_precedent_documents(
+        self,
+        source_terms: List[Dict[str, Any]],
+        document_type: Optional[str] = None,
+        tenant_id: str = "default"
+    ) -> List[Dict[str, Any]]:
+        """
+        Find precedent documents based on Decision Atoms with enhanced matching.
+        
+        Enhanced matching:
+        - cap_percent: within 5% range
+        - basket_type: exact match
+        - industry: exact match
+        - Other numeric atoms: within reasonable range
+        
+        Args:
+            source_terms: List of Decision Atoms to match (e.g., [{"name": "cap_percent", "value": 15.0}])
+            document_type: Optional document type filter (e.g., "SPA", "LOI")
+            tenant_id: Tenant identifier for multi-tenancy
+        
+        Returns:
+            List of document dictionaries with similarity scores and matched atoms
+        """
+        logger.info(f"Finding precedent documents for {len(source_terms)} Decision Atoms (enhanced matching)")
+        
+        try:
+            if not source_terms:
+                logger.warning("No source terms provided for precedent search")
+                return []
+            
+            # Build enhanced matching query
+            # Match Decision Atoms with intelligent value comparison
+            conditions = []
+            params = {
+                "tenant_id": tenant_id,
+                "source_terms": source_terms
+            }
+            
+            if document_type:
+                conditions.append("d.document_type = $document_type")
+                params["document_type"] = document_type
+            
+            where_clause = " AND ".join(conditions) if conditions else ""
+            if where_clause:
+                where_clause = "WHERE " + where_clause
+            
+            # Enhanced query with value-based matching
+            # Simplified approach: match atom names first, then filter by value similarity in Python
+            # This is more reliable than complex Cypher queries
+            query = f"""
+            MATCH (d:Document)
+            MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
+            MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(a:DecisionAtom)
+            {where_clause}
+            WITH d, COLLECT(DISTINCT a) as atoms
+            WITH d, atoms,
+                 SIZE([term IN $source_terms WHERE 
+                       ANY(atom IN atoms WHERE atom.name = term.name)]) as matches,
+                 SIZE($source_terms) as total_terms
+            WHERE matches > 0
+            RETURN d, atoms, matches, total_terms
+            ORDER BY matches DESC
+            LIMIT 20
+            """
+            
+            results = self.neo4j.query(query, params)
+            
+            precedent_docs = []
+            for record in results:
+                doc_data = record.get("d", {})
+                atoms = record.get("atoms", [])
+                matches = record.get("matches", 0)
+                total_terms = record.get("total_terms", 0)
+                
+                if not doc_data:
+                    continue
+                
+                # Calculate enhanced similarity with value-based matching
+                matched_atoms = []
+                value_matches = 0
+                
+                for term in source_terms:
+                    term_name = term.get("name")
+                    term_value = term.get("value")
+                    
+                    # Find matching atom
+                    for atom in atoms:
+                        if atom.get("name") == term_name:
+                            atom_value = atom.get("value")
+                            atom_value_type = atom.get("value_type", "")
+                            
+                            # Check value similarity based on type
+                            is_match = False
+                            
+                            if term_name == "cap_percent" and atom_value_type == "float":
+                                # Within 5% range
+                                try:
+                                    val = float(atom_value)
+                                    term_val = float(term_value)
+                                    is_match = abs(val - term_val) <= 5.0
+                                except:
+                                    is_match = False
+                            
+                            elif term_name == "escrow_percent" and atom_value_type == "float":
+                                # Within 3% range
+                                try:
+                                    val = float(atom_value)
+                                    term_val = float(term_value)
+                                    is_match = abs(val - term_val) <= 3.0
+                                except:
+                                    is_match = False
+                            
+                            elif term_name == "survival_general_months" and atom_value_type == "int":
+                                # Within 6 months
+                                try:
+                                    val = int(atom_value)
+                                    term_val = int(term_value)
+                                    is_match = abs(val - term_val) <= 6
+                                except:
+                                    is_match = False
+                            
+                            elif term_name in ["basket_type", "industry"] and atom_value_type == "string":
+                                # Exact match
+                                is_match = str(atom_value) == str(term_value)
+                            
+                            elif atom_value_type in ["float", "int"]:
+                                # Within 10% range for other numeric values
+                                try:
+                                    val = float(atom_value)
+                                    term_val = float(term_value)
+                                    is_match = abs(val - term_val) <= term_val * 0.1
+                                except:
+                                    is_match = False
+                            
+                            if is_match:
+                                matched_atoms.append(term_name)
+                                value_matches += 1
+                                break
+                
+                # Calculate similarity score
+                similarity_score = float(value_matches) / float(total_terms) if total_terms > 0 else 0.0
+                
+                # Only include if we have value matches (not just name matches)
+                if value_matches > 0:
+                    # Get clauses from this document for precedent context
+                    clauses = self._get_document_clauses(doc_data.get("document_id"))
+                    
+                    precedent_docs.append({
+                        "document_id": doc_data.get("document_id"),
+                        "title": doc_data.get("title"),
+                        "document_type": doc_data.get("document_type"),
+                        "matter_id": doc_data.get("matter_id"),
+                        "similarity_score": similarity_score,
+                        "matches": value_matches,
+                        "total_terms": int(total_terms),
+                        "matched_atoms": matched_atoms,
+                        "clauses": clauses,  # Include clauses for precedent context
+                        "created_at": doc_data.get("created_at")
+                    })
+            
+            # Sort by similarity score and limit
+            precedent_docs.sort(key=lambda x: x["similarity_score"], reverse=True)
+            precedent_docs = precedent_docs[:10]  # Top 10
+            
+            logger.info(f"Found {len(precedent_docs)} precedent documents")
+            return precedent_docs
+            
+        except Exception as e:
+            logger.error(f"Error finding precedent documents: {e}", exc_info=True)
+            return []
+    
+    def _get_document_clauses(self, document_id: str) -> List[Dict[str, Any]]:
+        """
+        Get clauses from a document for precedent context.
+        
+        Args:
+            document_id: Document identifier
+        
+        Returns:
+            List of clause dictionaries
+        """
+        try:
+            query = """
+            MATCH (d:Document {document_id: $document_id})
+            MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
+            WHERE c.clause_type IN ['indemnification', 'limitations', 'survival', 'escrow']
+            RETURN c
+            ORDER BY c.created_at
+            LIMIT 5
+            """
+            
+            results = self.neo4j.query(query, {"document_id": document_id})
+            
+            clauses = []
+            for record in results:
+                clause_data = record.get("c", {})
+                if clause_data:
+                    clauses.append({
+                        "clause_id": clause_data.get("clause_id"),
+                        "title": clause_data.get("title"),
+                        "clause_type": clause_data.get("clause_type"),
+                        "content": clause_data.get("content", "")[:500]  # First 500 chars
+                    })
+            
+            return clauses
+            
+        except Exception as e:
+            logger.warning(f"Error getting clauses for document {document_id}: {e}")
+            return []
+    
+    def get_matter_context(self, matter_id: str) -> Dict[str, Any]:
+        """
+        Get comprehensive context for a matter.
+        
+        Returns:
+            Dictionary with:
+            - matter: Matter details
+            - documents: List of documents
+            - decision_atoms: List of Decision Atoms
+            - parties: List of parties (if available)
+            - summary: Summary statistics
+        """
+        logger.info(f"Getting matter context for: {matter_id}")
+        
+        try:
+            context = {
+                "matter_id": matter_id,
+                "matter": None,
+                "documents": [],
+                "decision_atoms": [],
+                "parties": [],
+                "summary": {
+                    "document_count": 0,
+                    "clause_count": 0,
+                    "decision_atom_count": 0,
+                    "party_count": 0
+                }
+            }
+            
+            # Get matter details
+            matter_query = """
+            MATCH (m:Matter {matter_id: $matter_id})
+            RETURN m
+            """
+            matter_results = self.neo4j.query(matter_query, {"matter_id": matter_id})
+            if matter_results:
+                context["matter"] = dict(matter_results[0].get("m", {}))
+            
+            # Get documents
+            docs_query = """
+            MATCH (m:Matter {matter_id: $matter_id})
+            MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)
+            RETURN d
+            ORDER BY d.created_at DESC
+            """
+            docs_results = self.neo4j.query(docs_query, {"matter_id": matter_id})
+            for record in docs_results:
+                doc_data = record.get("d", {})
+                if doc_data:
+                    context["documents"].append({
+                        "document_id": doc_data.get("document_id"),
+                        "title": doc_data.get("title"),
+                        "document_type": doc_data.get("document_type"),
+                        "created_at": doc_data.get("created_at")
+                    })
+            context["summary"]["document_count"] = len(context["documents"])
+            
+            # Get Decision Atoms
+            context["decision_atoms"] = self.get_matter_deal_facts(matter_id)
+            context["summary"]["decision_atom_count"] = len(context["decision_atoms"])
+            
+            # Get clauses count
+            clauses_query = """
+            MATCH (m:Matter {matter_id: $matter_id})
+            MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)
+            MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
+            RETURN COUNT(c) as clause_count
+            """
+            clauses_results = self.neo4j.query(clauses_query, {"matter_id": matter_id})
+            if clauses_results:
+                context["summary"]["clause_count"] = clauses_results[0].get("clause_count", 0)
+            
+            # Get parties (if available)
+            parties_query = """
+            MATCH (m:Matter {matter_id: $matter_id})
+            MATCH (m)-[:PARTY_TO_MATTER]->(p:Party)
+            RETURN p
+            """
+            parties_results = self.neo4j.query(parties_query, {"matter_id": matter_id})
+            for record in parties_results:
+                party_data = record.get("p", {})
+                if party_data:
+                    context["parties"].append({
+                        "party_id": party_data.get("party_id"),
+                        "name": party_data.get("name"),
+                        "party_type": party_data.get("party_type")
+                    })
+            context["summary"]["party_count"] = len(context["parties"])
+            
+            logger.info(f"Matter context retrieved: {context['summary']}")
+            return context
+            
+        except Exception as e:
+            logger.error(f"Error getting matter context for {matter_id}: {e}", exc_info=True)
+            return {
+                "matter_id": matter_id,
+                "error": str(e),
+                "documents": [],
+                "decision_atoms": [],
+                "summary": {}
+            }
+    
+    def _node_to_decision_atom(self, node_data: Dict[str, Any]) -> Optional[DecisionAtom]:
+        """
+        Convert Neo4j node data to DecisionAtom Pydantic model.
+        
+        Args:
+            node_data: Dictionary with node properties from Neo4j
+        
+        Returns:
+            DecisionAtom object or None if conversion fails
+        """
+        try:
+            # Parse value based on value_type with enhanced monetary extraction
+            value = node_data.get("value")
+            value_type = node_data.get("value_type", "string")
+            
+            # Convert value to appropriate type
+            if value_type == "float":
+                if isinstance(value, str):
+                    # Enhanced: Extract monetary value from string
+                    value = self._extract_monetary_value(value)
+                else:
+                    value = float(value) if value else None
+            elif value_type == "int":
+                value = int(value) if value else None
+            elif value_type == "boolean":
+                value = str(value).lower() in ["true", "1", "yes"]
+            # else: keep as string
+            
+            # Parse dates
+            created_at = node_data.get("created_at")
+            updated_at = node_data.get("updated_at")
+            
+            if isinstance(created_at, str):
+                try:
+                    created_at = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+                except:
+                    created_at = datetime.now()
+            elif not created_at:
+                created_at = datetime.now()
+            
+            if isinstance(updated_at, str):
+                try:
+                    updated_at = datetime.fromisoformat(updated_at.replace('Z', '+00:00'))
+                except:
+                    updated_at = datetime.now()
+            elif not updated_at:
+                updated_at = datetime.now()
+            
+            decision_atom = DecisionAtom(
+                atom_id=node_data.get("atom_id") or node_data.get("id"),
+                name=node_data.get("name"),
+                value=value,
+                value_type=value_type,
+                source_type=node_data.get("source_type", "unknown"),
+                source_ref=node_data.get("source_ref"),
+                confidence_score=float(node_data.get("confidence_score", 0.0)),
+                matter_id=node_data.get("matter_id"),
+                clause_id=node_data.get("clause_id"),
+                tenant_id=node_data.get("tenant_id", "default"),
+                created_at=created_at,
+                updated_at=updated_at,
+                metadata=node_data.get("metadata", {})
+            )
+            
+            return decision_atom
+        except Exception as e:
+            logger.warning(f"Error converting node to DecisionAtom: {e}")
+            return None
+    
+    def _extract_monetary_value(self, value_str: str) -> Optional[float]:
+        """
+        Extract monetary value from string with enhanced pattern matching.
+        
+        Handles formats like:
+        - "EUR 107,500,000.00" → 107500000.0
+        - "Enterprise Value EUR 107,500,000" → 107500000.0
+        - "107.5 million" → 107500000.0
+        - "107,500,000" → 107500000.0
+        """
+        if not value_str or not isinstance(value_str, str):
+            return None
+        
+        try:
+            # Pattern 1: Currency code + number (EUR 107,500,000.00)
+            money_pattern = r'(EUR|USD|GBP|CHF)\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)'
+            match = re.search(money_pattern, value_str, re.IGNORECASE)
+            if match:
+                amount_str = match.group(2).replace(',', '')
+                return float(amount_str)
+            
+            # Pattern 2: Enterprise Value format
+            enterprise_pattern = r'Enterprise\s+Value\s+(EUR|USD|GBP|CHF)\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)'
+            match = re.search(enterprise_pattern, value_str, re.IGNORECASE)
+            if match:
+                amount_str = match.group(2).replace(',', '')
+                return float(amount_str)
+            
+            # Pattern 3: Million suffix (107.5 million)
+            million_pattern = r'(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*(?:million|Million|M\b)'
+            match = re.search(million_pattern, value_str, re.IGNORECASE)
+            if match:
+                amount_str = match.group(1).replace(',', '')
+                return float(amount_str) * 1000000
+            
+            # Pattern 4: Simple number with commas
+            number_match = re.search(r'(\d{1,3}(?:,\d{3})*(?:\.\d+)?)', value_str)
+            if number_match:
+                amount_str = number_match.group(1).replace(',', '')
+                return float(amount_str)
+            
+            # Fallback: Simple number extraction
+            number_match = re.search(r'[\d.]+', value_str)
+            return float(number_match.group()) if number_match else None
+        except (ValueError, TypeError):
+            return None
+

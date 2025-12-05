@@ -1,0 +1,20 @@
+services:
+  # We use Neo4j as the Graph Database engine.
+  # Memgraph is also compatible with the Bolt protocol used here.
+  neo4j:
+    image: neo4j:5.12.0
+    container_name: legal_graph_db
+    ports:
+      - "7474:7474" # HTTP Browser UI
+      - "7687:7687" # Bolt Protocol (for Python app)
+    environment:
+      - NEO4J_AUTH=neo4j/legaltech123  # Set password
+      - NEO4J_apoc_export_file_enabled=true
+      - NEO4J_apoc_import_file_enabled=true
+      - NEO4J_PLUGINS=["apoc"] # APOC library is useful for legal data transformation
+    volumes:
+      - ./data:/data
+      - ./logs:/logs
+
+  # Optional: Neo4j requires no specific configuration for creating edges/nodes
+  # beyond having the service running.

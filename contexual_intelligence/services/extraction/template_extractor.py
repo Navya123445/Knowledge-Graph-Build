@@ -1,0 +1,608 @@
+"""
+Template-Based Entity Extraction Service
+
+A generalized, extensible extraction service that uses patterns and templates
+to dynamically extract nodes and edges from legal documents.
+
+This service is designed to be:
+1. Document-type agnostic (works with M&A, commercial, employment, etc.)
+2. Extensible through configuration (add new patterns without code changes)
+3. Pattern-based (regex, LLM prompts, rule-based)
+4. Template-driven (reusable extraction templates)
+"""
+
+from typing import List, Dict, Any, Optional, Callable
+from dataclasses import dataclass, field
+from enum import Enum
+import re
+import logging
+from datetime import datetime
+
+logger = logging.getLogger(__name__)
+
+
+class ExtractionMethod(str, Enum):
+    """Methods for extracting entities"""
+    REGEX = "regex"  # Regular expression pattern matching
+    LLM = "llm"  # LLM-based extraction
+    RULE_BASED = "rule_based"  # Rule-based logic
+    HYBRID = "hybrid"  # Combination of methods
+
+
+@dataclass
+class ExtractionPattern:
+    """Pattern definition for extracting entities"""
+    pattern_id: str
+    name: str
+    node_type: str  # NodeType enum value
+    method: ExtractionMethod
+    pattern: Optional[str] = None  # Regex pattern or LLM prompt
+    confidence_threshold: float = 0.7
+    properties: Dict[str, Any] = field(default_factory=dict)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class RelationshipPattern:
+    """Pattern definition for extracting relationships"""
+    pattern_id: str
+    name: str
+    edge_type: str  # EdgeType enum value
+    source_node_type: str
+    target_node_type: str
+    method: ExtractionMethod
+    pattern: Optional[str] = None
+    confidence_threshold: float = 0.7
+    properties: Dict[str, Any] = field(default_factory=dict)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+class TemplateExtractor:
+    """
+    Template-based entity extractor that dynamically extracts nodes and edges
+    based on configurable patterns.
+    """
+    
+    def __init__(self):
+        """Initialize the template extractor with default patterns"""
+        self.node_patterns: Dict[str, ExtractionPattern] = {}
+        self.relationship_patterns: Dict[str, RelationshipPattern] = {}
+        self._load_default_patterns()
+    
+    def _load_default_patterns(self):
+        """Load default extraction patterns (generalized, not document-specific)"""
+        
+        # ========================================================================
+        # DefinedTerm Patterns
+        # ========================================================================
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="defined_term_explicit",
+            name="Explicitly Defined Terms",
+            node_type="DefinedTerm",
+            method=ExtractionMethod.REGEX,
+            pattern=r'"([^"]+)"\s+(?:means|means that|shall mean)\s+(.*?)(?=\.\s*[A-Z]|\.$|\n\n|$)',
+            properties={
+                "extract_name": 1,  # First capture group
+                "extract_definition": 2,  # Second capture group
+            }
+        ))
+        
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="defined_term_colon",
+            name="Colon-Defined Terms",
+            node_type="DefinedTerm",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b([A-Z][a-zA-Z\s]+):\s+(.*?)(?=\.\s*[A-Z]|\.$|\n\n|$)',
+            properties={
+                "extract_name": 1,
+                "extract_definition": 2,
+            }
+        ))
+        
+        # ========================================================================
+        # EconomicTerm Patterns
+        # ========================================================================
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="economic_term_currency",
+            name="Currency-Based Economic Terms",
+            node_type="EconomicTerm",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b([A-Z][a-zA-Z\s]+)\s*[:=]\s*([A-Z]{3})\s*(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
+            properties={
+                "extract_name": 1,
+                "extract_currency": 2,
+                "extract_value": 3,
+            }
+        ))
+        
+        # Enhanced: Enterprise Value pattern
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="economic_term_enterprise_value",
+            name="Enterprise Value Economic Terms",
+            node_type="EconomicTerm",
+            method=ExtractionMethod.REGEX,
+            pattern=r'Enterprise\s+Value\s+(EUR|USD|GBP|CHF)\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
+            properties={
+                "extract_name": "Purchase Price",
+                "extract_currency": 1,
+                "extract_value": 2,
+            }
+        ))
+        
+        # Enhanced: Purchase Price definition pattern
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="economic_term_purchase_price",
+            name="Purchase Price Definition",
+            node_type="EconomicTerm",
+            method=ExtractionMethod.REGEX,
+            pattern=r'Purchase\s+Price\s+(?:shall\s+be|is|equals?|of)\s+(EUR|USD|GBP|CHF)\s+(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)',
+            properties={
+                "extract_name": "Purchase Price",
+                "extract_currency": 1,
+                "extract_value": 2,
+            }
+        ))
+        
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="economic_term_schedule_ref",
+            name="Schedule-Referenced Economic Terms",
+            node_type="EconomicTerm",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b([A-Z][a-zA-Z\s]+)\s+(?:as\s+)?(?:set\s+forth\s+in|defined\s+in|referenced\s+in)\s+(Schedule\s+[\d\.]+[A-Z]?)',
+            properties={
+                "extract_name": 1,
+                "extract_schedule_reference": 2,
+            }
+        ))
+        
+        # ========================================================================
+        # Obligation Patterns
+        # ========================================================================
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="obligation_shall",
+            name="Shall-Based Obligations",
+            node_type="Obligation",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b([A-Z][a-zA-Z\s]+)\s+shall\s+(.*?)(?=\.\s*[A-Z]|\.$|\n\n|$)',
+            properties={
+                "extract_party_obligor": 1,
+                "extract_description": 2,
+            }
+        ))
+        
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="obligation_must",
+            name="Must-Based Obligations",
+            node_type="Obligation",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b([A-Z][a-zA-Z\s]+)\s+must\s+(.*?)(?=\.\s*[A-Z]|\.$|\n\n|$)',
+            properties={
+                "extract_party_obligor": 1,
+                "extract_description": 2,
+            }
+        ))
+        
+        # ========================================================================
+        # Qualifier Patterns
+        # ========================================================================
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="qualifier_knowledge",
+            name="Knowledge Qualifiers",
+            node_type="Qualifier",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b(?:to\s+the\s+)?([A-Z][a-zA-Z\s]+)\'?s?\s+(?:actual\s+)?knowledge',
+            properties={
+                "extract_name": 1,
+                "qualifier_type": "knowledge",
+            }
+        ))
+        
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="qualifier_disclosed",
+            name="Disclosed Information Qualifiers",
+            node_type="Qualifier",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b(?:except\s+as\s+)?(?:fairly\s+)?(?:disclosed\s+in|set\s+forth\s+in)\s+(.*?)(?=\.|,|$)',
+            properties={
+                "extract_name": "DisclosedInformation",
+                "qualifier_type": "disclosure",
+            }
+        ))
+        
+        # ========================================================================
+        # TimingConcept Patterns
+        # ========================================================================
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="timing_date",
+            name="Date-Based Timing Concepts",
+            node_type="TimingConcept",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b([A-Z][a-zA-Z\s]+)\s+(?:on|at|by)\s+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\s+\w+\s+\d{4})',
+            properties={
+                "extract_name": 1,
+                "extract_date": 2,
+            }
+        ))
+        
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="timing_survival",
+            name="Survival Period Timing",
+            node_type="TimingConcept",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b(survival\s+period|survive)\s+(?:of\s+)?(\d+)\s+(months?|years?|days?)',
+            properties={
+                "extract_name": "SurvivalPeriod",
+                "extract_duration": 2,
+                "extract_unit": 3,
+            }
+        ))
+        
+        # ========================================================================
+        # EventConcept Patterns
+        # ========================================================================
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="event_closing",
+            name="Closing Events",
+            node_type="EventConcept",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b(closing|closing\s+date|closing\s+event)',
+            properties={
+                "extract_name": "ClosingEvent",
+                "event_type": "closing",
+            }
+        ))
+        
+        # ========================================================================
+        # LegalEntity Patterns
+        # ========================================================================
+        self.add_node_pattern(ExtractionPattern(
+            pattern_id="legal_entity_company",
+            name="Company/Corporation Entities",
+            node_type="LegalEntity",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b([A-Z][a-zA-Z\s]+)\s+(?:Inc\.|LLC|Ltd\.|Corporation|Corp\.|Company)',
+            properties={
+                "extract_name": 1,
+                "entity_type": "corporation",
+            }
+        ))
+        
+        # ========================================================================
+        # Relationship Patterns
+        # ========================================================================
+        self.add_relationship_pattern(RelationshipPattern(
+            pattern_id="obligated_to",
+            name="Party Obligated To Obligation",
+            edge_type="OBLIGATED_TO",
+            source_node_type="Party",
+            target_node_type="Obligation",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b([A-Z][a-zA-Z\s]+)\s+shall\s+(.*?)(?=\.|$)',
+        ))
+        
+        self.add_relationship_pattern(RelationshipPattern(
+            pattern_id="qualified_by",
+            name="Warranty Qualified By Qualifier",
+            edge_type="QUALIFIED_BY",
+            source_node_type="Warranty",
+            target_node_type="Qualifier",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b(warranty|representation).*?(?:to\s+the\s+)?([A-Z][a-zA-Z\s]+)\'?s?\s+knowledge',
+        ))
+        
+        self.add_relationship_pattern(RelationshipPattern(
+            pattern_id="included_in",
+            name="Economic Term Included In Another",
+            edge_type="INCLUDED_IN",
+            source_node_type="EconomicTerm",
+            target_node_type="EconomicTerm",
+            method=ExtractionMethod.LLM,  # Use LLM for complex relationships
+        ))
+        
+        self.add_relationship_pattern(RelationshipPattern(
+            pattern_id="survives_until",
+            name="Obligation Survives Until Timing",
+            edge_type="SURVIVES_UNTIL",
+            source_node_type="Obligation",
+            target_node_type="TimingConcept",
+            method=ExtractionMethod.REGEX,
+            pattern=r'\b(survive|survival).*?(\d+)\s+(months?|years?)',
+        ))
+    
+    def add_node_pattern(self, pattern: ExtractionPattern):
+        """Add a node extraction pattern"""
+        self.node_patterns[pattern.pattern_id] = pattern
+        logger.debug(f"Added node pattern: {pattern.pattern_id}")
+    
+    def add_relationship_pattern(self, pattern: RelationshipPattern):
+        """Add a relationship extraction pattern"""
+        self.relationship_patterns[pattern.pattern_id] = pattern
+        logger.debug(f"Added relationship pattern: {pattern.pattern_id}")
+    
+    def extract_nodes(
+        self,
+        text: str,
+        clause_id: Optional[str] = None,
+        page_number: Optional[int] = None,
+        node_types: Optional[List[str]] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Extract nodes from text using configured patterns.
+        
+        Args:
+            text: Text to extract from
+            clause_id: Optional clause ID for context
+            page_number: Optional page number for tracking
+            node_types: Optional list of node types to extract (None = all)
+        
+        Returns:
+            List of extracted node dictionaries
+        """
+        extracted_nodes = []
+        
+        # Filter patterns by node types if specified
+        patterns_to_use = self.node_patterns.values()
+        if node_types:
+            patterns_to_use = [p for p in patterns_to_use if p.node_type in node_types]
+        
+        for pattern in patterns_to_use:
+            try:
+                if pattern.method == ExtractionMethod.REGEX:
+                    nodes = self._extract_with_regex(pattern, text, clause_id, page_number)
+                    extracted_nodes.extend(nodes)
+                elif pattern.method == ExtractionMethod.LLM:
+                    nodes = self._extract_with_llm(pattern, text, clause_id, page_number)
+                    extracted_nodes.extend(nodes)
+                elif pattern.method == ExtractionMethod.RULE_BASED:
+                    nodes = self._extract_with_rules(pattern, text, clause_id, page_number)
+                    extracted_nodes.extend(nodes)
+                elif pattern.method == ExtractionMethod.HYBRID:
+                    nodes = self._extract_hybrid(pattern, text, clause_id, page_number)
+                    extracted_nodes.extend(nodes)
+            except Exception as e:
+                logger.warning(f"Error extracting with pattern {pattern.pattern_id}: {e}")
+                continue
+        
+        # Deduplicate nodes (same type and key property)
+        return self._deduplicate_nodes(extracted_nodes)
+    
+    def _extract_with_regex(
+        self,
+        pattern: ExtractionPattern,
+        text: str,
+        clause_id: Optional[str],
+        page_number: Optional[int]
+    ) -> List[Dict[str, Any]]:
+        """Extract nodes using regex pattern"""
+        if not pattern.pattern:
+            return []
+        
+        nodes = []
+        matches = re.finditer(pattern.pattern, text, re.IGNORECASE | re.DOTALL)
+        
+        for match in matches:
+            node_data = {
+                "node_type": pattern.node_type,
+                "pattern_id": pattern.pattern_id,
+                "confidence": pattern.confidence_threshold,
+                "clause_id": clause_id,
+                "page_number": page_number,
+                "evidence_text": match.group(0)[:200],  # First 200 chars
+            }
+            
+            # Extract properties based on pattern configuration
+            for prop_key, prop_value in pattern.properties.items():
+                if isinstance(prop_value, int):
+                    # Capture group index
+                    if prop_value <= len(match.groups()):
+                        extracted_value = match.group(prop_value).strip()
+                        # Enhanced: Normalize monetary values
+                        if prop_key == "extract_value" and pattern.node_type == "EconomicTerm":
+                            extracted_value = self._normalize_monetary_value(extracted_value, node_data.get("extract_currency"))
+                        node_data[prop_key] = extracted_value
+                elif isinstance(prop_value, str):
+                    # Direct value
+                    node_data[prop_key] = prop_value
+                else:
+                    node_data[prop_key] = prop_value
+            
+            # Generate unique ID based on node type and key property
+            key_prop = node_data.get("name") or node_data.get("extract_name") or node_data.get("description")
+            if key_prop:
+                node_data["id"] = f"{pattern.node_type}_{hash(key_prop) % 1000000}"
+                nodes.append(node_data)
+        
+        return nodes
+    
+    def _extract_with_llm(
+        self,
+        pattern: ExtractionPattern,
+        text: str,
+        clause_id: Optional[str],
+        page_number: Optional[int]
+    ) -> List[Dict[str, Any]]:
+        """Extract nodes using LLM (placeholder for LLM integration)"""
+        # TODO: Integrate with LLM service
+        logger.warning(f"LLM extraction not yet implemented for pattern {pattern.pattern_id}")
+        return []
+    
+    def _extract_with_rules(
+        self,
+        pattern: ExtractionPattern,
+        text: str,
+        clause_id: Optional[str],
+        page_number: Optional[int]
+    ) -> List[Dict[str, Any]]:
+        """Extract nodes using rule-based logic"""
+        # TODO: Implement rule-based extraction
+        logger.warning(f"Rule-based extraction not yet implemented for pattern {pattern.pattern_id}")
+        return []
+    
+    def _extract_hybrid(
+        self,
+        pattern: ExtractionPattern,
+        text: str,
+        clause_id: Optional[str],
+        page_number: Optional[int]
+    ) -> List[Dict[str, Any]]:
+        """Extract nodes using hybrid approach (regex + LLM)"""
+        # First try regex
+        regex_nodes = self._extract_with_regex(pattern, text, clause_id, page_number)
+        # Then enhance with LLM if needed
+        # TODO: Implement hybrid extraction
+        return regex_nodes
+    
+    def extract_relationships(
+        self,
+        text: str,
+        source_nodes: List[Dict[str, Any]],
+        target_nodes: List[Dict[str, Any]],
+        clause_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Extract relationships between nodes using configured patterns.
+        
+        Args:
+            text: Text to extract from
+            source_nodes: List of source nodes
+            target_nodes: List of target nodes
+            clause_id: Optional clause ID for context
+        
+        Returns:
+            List of extracted relationship dictionaries
+        """
+        relationships = []
+        
+        for pattern in self.relationship_patterns.values():
+            try:
+                if pattern.method == ExtractionMethod.REGEX:
+                    rels = self._extract_relationships_with_regex(
+                        pattern, text, source_nodes, target_nodes, clause_id
+                    )
+                    relationships.extend(rels)
+                elif pattern.method == ExtractionMethod.LLM:
+                    rels = self._extract_relationships_with_llm(
+                        pattern, text, source_nodes, target_nodes, clause_id
+                    )
+                    relationships.extend(rels)
+            except Exception as e:
+                logger.warning(f"Error extracting relationships with pattern {pattern.pattern_id}: {e}")
+                continue
+        
+        return relationships
+    
+    def _extract_relationships_with_regex(
+        self,
+        pattern: RelationshipPattern,
+        text: str,
+        source_nodes: List[Dict[str, Any]],
+        target_nodes: List[Dict[str, Any]],
+        clause_id: Optional[str]
+    ) -> List[Dict[str, Any]]:
+        """Extract relationships using regex"""
+        relationships = []
+        
+        # Match pattern in text
+        if pattern.pattern:
+            matches = re.finditer(pattern.pattern, text, re.IGNORECASE | re.DOTALL)
+            for match in matches:
+                # Try to match source and target nodes
+                for source in source_nodes:
+                    if source.get("node_type") == pattern.source_node_type:
+                        for target in target_nodes:
+                            if target.get("node_type") == pattern.target_node_type:
+                                rel = {
+                                    "edge_type": pattern.edge_type,
+                                    "source_id": source.get("id"),
+                                    "target_id": target.get("id"),
+                                    "source_node_type": pattern.source_node_type,
+                                    "target_node_type": pattern.target_node_type,
+                                    "clause_id": clause_id,
+                                    "confidence": pattern.confidence_threshold,
+                                    "evidence_text": match.group(0)[:200],
+                                }
+                                relationships.append(rel)
+        
+        return relationships
+    
+    def _extract_relationships_with_llm(
+        self,
+        pattern: RelationshipPattern,
+        text: str,
+        source_nodes: List[Dict[str, Any]],
+        target_nodes: List[Dict[str, Any]],
+        clause_id: Optional[str]
+    ) -> List[Dict[str, Any]]:
+        """Extract relationships using LLM (placeholder)"""
+        # TODO: Integrate with LLM service
+        logger.warning(f"LLM relationship extraction not yet implemented for pattern {pattern.pattern_id}")
+        return []
+    
+    def _deduplicate_nodes(self, nodes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Deduplicate nodes based on node type and key property"""
+        seen = set()
+        unique_nodes = []
+        
+        for node in nodes:
+            # Create a key based on node type and name/description
+            key_prop = node.get("name") or node.get("extract_name") or node.get("description") or node.get("id")
+            if key_prop:
+                key = (node.get("node_type"), str(key_prop).lower().strip())
+                if key not in seen:
+                    seen.add(key)
+                    unique_nodes.append(node)
+        
+        return unique_nodes
+    
+    def load_patterns_from_config(self, config: Dict[str, Any]):
+        """
+        Load patterns from configuration dictionary.
+        Allows dynamic pattern loading without code changes.
+        
+        Args:
+            config: Configuration dictionary with patterns
+        """
+        # Load node patterns
+        if "node_patterns" in config:
+            for pattern_data in config["node_patterns"]:
+                pattern = ExtractionPattern(**pattern_data)
+                self.add_node_pattern(pattern)
+        
+        # Load relationship patterns
+        if "relationship_patterns" in config:
+            for pattern_data in config["relationship_patterns"]:
+                pattern = RelationshipPattern(**pattern_data)
+                self.add_relationship_pattern(pattern)
+        
+        logger.info(f"Loaded {len(config.get('node_patterns', []))} node patterns and "
+                   f"{len(config.get('relationship_patterns', []))} relationship patterns from config")
+    
+    def _normalize_monetary_value(self, value_str: str, currency: Optional[str] = None) -> float:
+        """
+        Normalize monetary value string to float.
+        
+        Handles formats like:
+        - "107,500,000.00" -> 107500000.0
+        - "107.5 million" -> 107500000.0
+        - "107500000" -> 107500000.0
+        """
+        if not value_str:
+            return None
+        
+        try:
+            # Remove commas and try direct conversion
+            cleaned = value_str.replace(',', '').strip()
+            
+            # Check for million suffix
+            if 'million' in cleaned.lower() or re.search(r'\bM\b', cleaned, re.IGNORECASE):
+                # Extract number before million
+                number_match = re.search(r'(\d{1,3}(?:,\d{3})*(?:\.\d+)?)', cleaned)
+                if number_match:
+                    number_str = number_match.group(1).replace(',', '')
+                    return float(number_str) * 1000000
+            
+            # Direct numeric conversion
+            return float(cleaned)
+        except (ValueError, TypeError):
+            return None
+
