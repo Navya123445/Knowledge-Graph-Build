@@ -60,11 +60,11 @@ class ClauseRepository:
         """
         logger.info(f"Fetching decision atoms for matter: {matter_id}")
         
-        # TODO: verify label/relationship with Navya
-        # Current assumption based on ontology_schema.py:
-        # - Matter node has property: matter_id
-        # - Relationship: MATTER_HAS_DOCUMENT → DOCUMENT_HAS_CLAUSE → CLAUSE_HAS_DECISION_ATOM
-        # - DecisionAtom node has properties: atom_id, name, value, value_type
+        # TODO: VERIFY SCHEMA WITH NAVYA - Confirm the following:
+        # - Node labels: "Matter", "Document", "Clause", "DecisionAtom" (exact case sensitivity)
+        # - Relationship types: "MATTER_HAS_DOCUMENT", "DOCUMENT_HAS_CLAUSE", "CLAUSE_HAS_DECISION_ATOM"
+        # - Property names on DecisionAtom node: "name", "value", "value_type"
+        # - Property name on Matter node: "matter_id"
         
         query = """
         MATCH (m:Matter {matter_id: $matter_id})
@@ -98,6 +98,7 @@ class ClauseRepository:
     def get_precedent_clauses(
         self,
         clause_type: str,
+        current_matter_id: Optional[str] = None,
         limit: int = 3
     ) -> List[Dict[str, Any]]:
         """
@@ -109,6 +110,8 @@ class ClauseRepository:
         Args:
             clause_type: The type of clause to search for
                         (e.g., "indemnity_cap", "indemnification", "warranties")
+            current_matter_id: Optional matter ID to exclude from results
+                             (prevents using clauses from the same transaction as precedents)
             limit: Maximum number of precedent clauses to return (default: 3)
             
         Returns:
@@ -122,13 +125,19 @@ class ClauseRepository:
         Note:
             Returns empty list if no precedents found (does not raise).
         """
-        logger.info(f"Fetching precedent clauses of type: {clause_type} (limit: {limit})")
+        logger.info(f"Fetching precedent clauses of type: {clause_type} (limit: {limit}, exclude matter: {current_matter_id})")
         
-        # TODO: verify label/relationship with Navya
-        # Current assumptions:
-        # - Clause node has properties: clause_id, clause_type, content (or text), title
-        # - May need to map clause_type values (e.g., "indemnity_cap" → ["indemnification", "indemnity"])
-        # - Order by created_at DESC to get most recent precedents
+        # TODO: VERIFY SCHEMA WITH NAVYA - Confirm the following:
+        # - Node label: "Clause" (exact case sensitivity)
+        # - Property names on Clause node:
+        #   * "clause_id" (unique identifier)
+        #   * "clause_type" (type of clause - verify exact values stored in Neo4j)
+        #   * "content" OR "text" (clause text - verify which property name is used)
+        #   * "title" (optional - clause title)
+        #   * "document_id" (optional - source document)
+        #   * "matter_id" (optional - source matter, used for exclusion)
+        #   * "created_at" (optional - timestamp for ordering, may not exist on all nodes)
+        # - Clause type mapping: verify if "indemnity_cap" maps to ["indemnification", "indemnity", "limitations"]
         
         # Map common clause type aliases to Neo4j clause_type values
         # This helps match user-friendly names to actual stored values
@@ -143,27 +152,40 @@ class ClauseRepository:
         
         # Query for precedent clauses
         # Note: We check both 'content' and 'text' properties since the schema might use either
-        query = """
+        # We exclude clauses from the current matter to avoid using same-transaction clauses as precedents
+        # We handle missing created_at gracefully by using COALESCE with a fallback
+        
+        # Build WHERE clause condition
+        where_conditions = ["c.clause_type IN $clause_types"]
+        query_params = {
+            "clause_types": search_types,
+            "limit": limit
+        }
+        
+        # Exclude current matter if provided
+        if current_matter_id:
+            where_conditions.append("(c.matter_id IS NULL OR c.matter_id <> $current_matter_id)")
+            query_params["current_matter_id"] = current_matter_id
+        
+        where_clause = " AND ".join(where_conditions)
+        
+        # Use COALESCE for created_at to handle cases where it doesn't exist
+        # Fallback to empty string for ordering (NULL values sort last)
+        query = f"""
         MATCH (c:Clause)
-        WHERE c.clause_type IN $clause_types
+        WHERE {where_clause}
         RETURN c.clause_id as clause_id,
                c.clause_type as clause_type,
                COALESCE(c.content, c.text, '') as text,
                c.title as title,
                c.document_id as document_id
-        ORDER BY c.created_at DESC
+        ORDER BY COALESCE(c.created_at, '') DESC
         LIMIT $limit
         """
         
         try:
             # Use Neo4jClient.query() which returns List[Dict[str, Any]]
-            records = self.neo4j_client.query(
-                query,
-                {
-                    "clause_types": search_types,
-                    "limit": limit
-                }
-            )
+            records = self.neo4j_client.query(query, query_params)
             
             precedents = []
             for record in records:

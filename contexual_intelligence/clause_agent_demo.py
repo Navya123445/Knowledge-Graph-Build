@@ -1,9 +1,9 @@
 """
-Demo script for ClauseAgent RAG workflow
+Demo script for RagClauseAgent RAG workflow
 
-This script demonstrates the ClauseAgent functionality:
+This script demonstrates the RagClauseAgent functionality:
 1. Connects to Neo4j using environment configuration
-2. Creates ClauseRepository and ClauseAgent
+2. Creates ClauseRepository and RagClauseAgent
 3. Processes a clause request (gets decision atoms + precedents, builds prompt)
 4. Prints the generated prompt and metadata
 
@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from services.ontology.neo4j_client import Neo4jClient
 from services.clause_repository import ClauseRepository
-from services.clause_agent import ClauseAgent
+from services.drafting.rag_clause_agent import RagClauseAgent
 import logging
 
 # Configure logging
@@ -67,7 +67,7 @@ def main():
     Main demo function: initialize components and process a clause request.
     """
     print("=" * 80)
-    print("ClauseAgent RAG Demo")
+    print("RagClauseAgent RAG Demo")
     print("=" * 80)
     print()
     
@@ -86,10 +86,10 @@ def main():
     print("✅ ClauseRepository created")
     print()
     
-    # Step 3: Create ClauseAgent
-    print("Step 3: Creating ClauseAgent...")
-    agent = ClauseAgent(repository)
-    print("✅ ClauseAgent created")
+    # Step 3: Create RagClauseAgent
+    print("Step 3: Creating RagClauseAgent...")
+    agent = RagClauseAgent(repository)
+    print("✅ RagClauseAgent created")
     print()
     
     # Step 4: Process a clause request

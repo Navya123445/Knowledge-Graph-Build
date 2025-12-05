@@ -1,5 +1,5 @@
 """
-Minimal Clause Agent for RAG-Style Clause Drafting
+RAG Clause Agent for RAG-Style Clause Drafting
 
 A clean, minimal implementation that:
 - Loads decision atoms + precedent clauses from Neo4j via ClauseRepository
@@ -7,6 +7,20 @@ A clean, minimal implementation that:
 
 This is a port of the prototype ClauseAgent, designed to be minimal and focused
 on the RAG prompt building workflow.
+
+Integration with DraftGenerator:
+    This component is designed to be used by DraftGenerator or LLMService:
+    
+    Example usage in DraftGenerator:
+        from services.clause_repository import ClauseRepository
+        from services.drafting.rag_clause_agent import RagClauseAgent
+        
+        clause_repo = ClauseRepository(neo4j_client)
+        rag_agent = RagClauseAgent(clause_repo)
+        prompt, metadata = rag_agent.process_clause(matter_id, "indemnity_cap")
+        
+        # Then use prompt with LLMService
+        clause_text = llm_service.generate_text(prompt=prompt)
 """
 
 from typing import Dict, Any, List, Tuple
@@ -16,27 +30,30 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-class ClauseAgent:
+class RagClauseAgent:
     """
-    Minimal Clause Agent that builds RAG-style prompts for clause drafting.
+    RAG Clause Agent that builds RAG-style prompts for clause drafting.
     
     This agent:
     1. Retrieves decision atoms (deal facts) for a matter
-    2. Retrieves precedent clauses by type
+    2. Retrieves precedent clauses by type (excluding current matter)
     3. Builds a formatted prompt combining both
     
     The prompt can then be used with an LLM to generate a new clause.
+    
+    This is a reusable component that can be integrated into DraftGenerator
+    or used standalone for prompt generation.
     """
     
     def __init__(self, clause_repository: ClauseRepository):
         """
-        Initialize the ClauseAgent with a ClauseRepository.
+        Initialize the RagClauseAgent with a ClauseRepository.
         
         Args:
             clause_repository: ClauseRepository instance for accessing Neo4j
         """
         self.repository = clause_repository
-        logger.info("ClauseAgent initialized")
+        logger.info("RagClauseAgent initialized")
     
     def _build_prompt(
         self,
@@ -136,7 +153,7 @@ DRAFT THE CLAUSE:"""
         
         This is the main public method that orchestrates:
         1. Fetching decision atoms for the matter
-        2. Fetching precedent clauses by type
+        2. Fetching precedent clauses by type (excluding current matter)
         3. Building the RAG prompt
         
         Args:
@@ -153,8 +170,12 @@ DRAFT THE CLAUSE:"""
         # Step 1: Get decision atoms from graph
         decision_atoms = self.repository.get_decision_atoms(matter_id)
         
-        # Step 2: Get precedent clauses from graph
-        precedent_clauses = self.repository.get_precedent_clauses(clause_type, limit=3)
+        # Step 2: Get precedent clauses from graph (excluding current matter)
+        precedent_clauses = self.repository.get_precedent_clauses(
+            clause_type, 
+            current_matter_id=matter_id,
+            limit=3
+        )
         
         # Step 3: Build the prompt
         prompt, metadata = self._build_prompt(decision_atoms, precedent_clauses, clause_type)
