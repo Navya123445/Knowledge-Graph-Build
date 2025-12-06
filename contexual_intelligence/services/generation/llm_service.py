@@ -67,7 +67,12 @@ class LLMService:
             import openai
             if not OPENAI_API_KEY:
                 raise ValueError("OPENAI_API_KEY is required for OpenAI")
-            self.client = openai.OpenAI(api_key=OPENAI_API_KEY)
+            # Set timeout for long-running requests (300 seconds = 5 minutes)
+            from openai import OpenAI
+            self.client = OpenAI(
+                api_key=OPENAI_API_KEY,
+                timeout=300.0  # 5 minutes timeout for reasoning models
+            )
         except ImportError:
             raise ImportError("openai package not installed. Install with: pip install openai")
     
@@ -165,6 +170,7 @@ class LLMService:
             
             logger.debug(f"OpenAI API call: model={self.model}, max_tokens={max_tokens}, prompt_length={len(prompt)}")
             
+            # Timeout is already set in client initialization (300 seconds)
             response = self.client.chat.completions.create(**kwargs)
             
             if not response or not response.choices:

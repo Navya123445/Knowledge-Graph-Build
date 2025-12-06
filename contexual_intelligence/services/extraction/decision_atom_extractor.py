@@ -39,7 +39,8 @@ class DecisionAtomExtractor:
         self,
         clause: Clause,
         document_id: str,
-        matter_id: Optional[str] = None
+        matter_id: Optional[str] = None,
+        document_type: Optional[str] = None
     ) -> List[DecisionAtom]:
         """
         Extract Decision Atoms from a single clause.
@@ -60,8 +61,8 @@ class DecisionAtomExtractor:
         """
         logger.debug(f"Extracting Decision Atoms from clause: {clause.id} (type: {clause.clause_type})")
         
-        # Build extraction prompt based on clause type
-        prompt = self._build_extraction_prompt(clause)
+        # Build extraction prompt based on clause type and document type
+        prompt = self._build_extraction_prompt(clause, document_type)
         
         try:
             # System prompt to enforce JSON output - ENHANCED for better compliance
@@ -103,7 +104,8 @@ Return ONLY the JSON object starting with { and ending with }."""
                 response=response,
                 clause=clause,
                 document_id=document_id,
-                matter_id=matter_id
+                matter_id=matter_id,
+                document_type=document_type
             )
             
             # Post-process to enhance extracted values
@@ -126,7 +128,8 @@ Return ONLY the JSON object starting with { and ending with }."""
         document_content: str,
         clauses: List[Clause],
         document_id: str,
-        matter_id: Optional[str] = None
+        matter_id: Optional[str] = None,
+        document_type: Optional[str] = None
     ) -> List[DecisionAtom]:
         """
         Extract Decision Atoms from entire document (all clauses).
@@ -153,7 +156,7 @@ Return ONLY the JSON object starting with { and ending with }."""
         # Extract from each clause (each clause may have 0 or more Decision Atoms)
         for clause in clauses:
             try:
-                atoms = self.extract_from_clause(clause, document_id, matter_id)
+                atoms = self.extract_from_clause(clause, document_id, matter_id, document_type)
                 all_atoms.extend(atoms)
             except Exception as e:
                 # Never fail on individual clause - continue processing
@@ -163,7 +166,7 @@ Return ONLY the JSON object starting with { and ending with }."""
         # Also try to extract from full document for document-level terms
         try:
             document_atoms = self._extract_document_level_atoms(
-                document_content, document_id, matter_id
+                document_content, document_id, matter_id, document_type
             )
             all_atoms.extend(document_atoms)
         except Exception as e:
@@ -177,16 +180,16 @@ Return ONLY the JSON object starting with { and ending with }."""
         
         return all_atoms
     
-    def _build_extraction_prompt(self, clause: Clause) -> str:
+    def _build_extraction_prompt(self, clause: Clause, document_type: Optional[str] = None) -> str:
         """
         Build LLM prompt for Decision Atom extraction.
         
-        This prompt is DYNAMIC - it extracts whatever Decision Atoms are present,
-        not just a predefined list. The system gracefully handles documents with
-        any combination of Decision Atoms (including none).
+        This prompt is DYNAMIC and DOCUMENT-TYPE AWARE - it extracts whatever Decision Atoms 
+        are present, adapting to the document type (M&A, Venture Capital, Commercial, etc.).
         
         Args:
             clause: Clause to extract from
+            document_type: Optional document type (LOI, SPA, Term Sheet, etc.) for context
         
         Returns:
             Prompt string
@@ -194,47 +197,47 @@ Return ONLY the JSON object starting with { and ending with }."""
         # Limit clause content for prompt
         clause_content = clause.content[:3000]  # First 3000 chars
         
+        # Build document-type specific examples
+        document_type_context = self._get_document_type_context(document_type)
+        
         prompt = f"""You are a legal document analyst. Extract Decision Atoms (typed legal terms) from this {clause.clause_type} clause.
 
 Clause Title: {clause.title}
 Clause Content:
 {clause_content}
 
-Extract ANY Decision Atoms that are explicitly mentioned in the clause. Look for these common types (but extract ANY that you find, even if not in this list):
+{document_type_context}
 
-COMMON DECISION ATOMS (extract if found):
-- cap_percent: Indemnification cap percentage (e.g., 10, 15, 100, 150) - return as float
-- basket_type: Basket type - must be exactly one of: "first_dollar", "deductible", "tipping" - return as string
-- basket_amount: Basket threshold amount in dollars - return as float
-- survival_general_months: General representations survival period in months (e.g., 18, 24) - return as int
-- survival_fundamental_months: Fundamental representations survival period in months (use -1 for indefinite) - return as int
-- escrow_percent: Escrow holdback percentage (e.g., 5, 8, 10) - return as float
-- escrow_duration: Escrow duration in months - return as int
-- governing_law: Governing law jurisdiction (e.g., "Delaware", "New York") - return as string
-- industry: Industry type (e.g., "Healthcare", "SaaS", "Manufacturing") - return as string
-- notice_period: Notice period for claims in days or months - return as int
-- de_minimis: De minimis threshold amount - return as float
-- purchase_price: Purchase price amount - return as float. Look for formats like "EUR 107,500,000.00", "Enterprise Value EUR 107,500,000", or "107.5 million EUR". Extract the numeric value and currency if present.
-- deal_size: Deal size category - return as string
-- dispute_resolution: Dispute resolution method (e.g., "arbitration", "litigation") - return as string
-- knowledge_qualifier: Knowledge qualifier type - return as string
+EXTRACTION INSTRUCTIONS:
+1. Extract ANY typed legal terms (Decision Atoms) that are EXPLICITLY mentioned in the clause
+2. Decision Atoms are specific, quantifiable legal terms with clear values (percentages, amounts, time periods, jurisdictions, etc.)
+3. Use descriptive names based on the actual terms in the document (e.g., "pre_money_valuation", "liquidation_preference_multiple", "vesting_cliff_months")
+4. Extract the EXACT value mentioned in the clause
+5. If NO Decision Atoms are found, return: {{"decision_atoms": []}}
+6. Return ONLY valid JSON, no explanatory text
 
-IMPORTANT INSTRUCTIONS:
-1. Extract ONLY Decision Atoms that are EXPLICITLY mentioned in the clause
-2. If a Decision Atom is NOT mentioned, DO NOT include it
-3. If NO Decision Atoms are found, return an empty array: {{"decision_atoms": []}}
-4. This is normal - not all documents contain all Decision Atoms
-5. Return ONLY valid JSON, no explanatory text
+VALUE TYPES:
+- float: For percentages, monetary amounts, ratios (e.g., 15.0, 107500000.0)
+- int: For counts, months, days, years (e.g., 24, 18, 45)
+- string: For jurisdictions, types, categories (e.g., "Delaware", "first_dollar", "arbitration")
+- boolean: For yes/no flags (e.g., true, false)
 
 Example response format:
 {{
     "decision_atoms": [
         {{
-            "name": "cap_percent",
-            "value": 15.0,
+            "name": "pre_money_valuation",
+            "value": 9500000.0,
             "value_type": "float",
             "confidence": 0.95,
-            "context": "The indemnification cap shall not exceed 15% of the purchase price"
+            "context": "Pre-Money Valuation: USD $9.5 million"
+        }},
+        {{
+            "name": "investment_amount",
+            "value": 2500000.0,
+            "value_type": "float",
+            "confidence": 0.95,
+            "context": "Investment: Up to USD $2.5 million"
         }}
     ]
 }}
@@ -245,12 +248,89 @@ Now extract Decision Atoms from the clause above (extract only what is present):
         
         return prompt
     
+    def _get_document_type_context(self, document_type: Optional[str] = None) -> str:
+        """
+        Get document-type specific context for Decision Atom extraction.
+        
+        Args:
+            document_type: Document type (LOI, SPA, Term Sheet, etc.)
+        
+        Returns:
+            Context string with examples for the document type
+        """
+        if not document_type:
+            return """COMMON DECISION ATOMS (extract if found - but extract ANY typed terms you find):
+- Monetary amounts: purchase_price, investment_amount, valuation, escrow_amount, etc.
+- Percentages: cap_percent, escrow_percent, ownership_percent, etc.
+- Time periods: survival_months, vesting_period_months, notice_period_days, etc.
+- Jurisdictions: governing_law, jurisdiction, venue
+- Types/categories: basket_type, dispute_resolution, industry, etc.
+- Counts: number_of_shares, number_of_directors, etc."""
+        
+        doc_type_lower = document_type.lower()
+        
+        if "term sheet" in doc_type_lower or "venture" in doc_type_lower:
+            return """This appears to be a VENTURE CAPITAL TERM SHEET. Extract Decision Atoms such as:
+- pre_money_valuation: Pre-money valuation amount (float)
+- investment_amount: Total investment amount (float)
+- post_money_ownership_percent: Investor ownership percentage post-money (float)
+- liquidation_preference_multiple: Liquidation preference multiple (e.g., 1.0, 1.5) (float)
+- option_pool_percent: Option pool percentage (float)
+- vesting_cliff_months: Vesting cliff period in months (int)
+- vesting_period_months: Total vesting period in months (int)
+- board_seats: Number of board seats (int)
+- conversion_ratio: Conversion ratio (float)
+- anti_dilution_type: Type of anti-dilution protection (string)
+- governing_law: Governing law jurisdiction (string)
+- exclusivity_days: Exclusivity period in days (int)
+- And ANY other typed legal terms with specific values"""
+        
+        elif "loi" in doc_type_lower or "letter of intent" in doc_type_lower:
+            return """This appears to be a LETTER OF INTENT (LOI). Extract Decision Atoms such as:
+- purchase_price: Purchase price amount (float)
+- cap_percent: Indemnification cap percentage (float)
+- basket_type: Basket type - "first_dollar", "deductible", or "tipping" (string)
+- basket_amount: Basket threshold amount (float)
+- survival_general_months: General representations survival period in months (int)
+- survival_fundamental_months: Fundamental representations survival period in months (int)
+- escrow_percent: Escrow holdback percentage (float)
+- escrow_duration: Escrow duration in months (int)
+- governing_law: Governing law jurisdiction (string)
+- And ANY other typed legal terms with specific values"""
+        
+        elif "spa" in doc_type_lower or "purchase agreement" in doc_type_lower:
+            return """This appears to be a STOCK PURCHASE AGREEMENT (SPA). Extract Decision Atoms such as:
+- purchase_price: Purchase price amount (float)
+- cap_percent: Indemnification cap percentage (float)
+- basket_type: Basket type - "first_dollar", "deductible", or "tipping" (string)
+- basket_amount: Basket threshold amount (float)
+- survival_general_months: General representations survival period in months (int)
+- survival_fundamental_months: Fundamental representations survival period in months (int)
+- escrow_percent: Escrow holdback percentage (float)
+- escrow_duration: Escrow duration in months (int)
+- governing_law: Governing law jurisdiction (string)
+- dispute_resolution: Dispute resolution method (string)
+- And ANY other typed legal terms with specific values"""
+        
+        else:
+            return """Extract ANY typed legal terms (Decision Atoms) with specific values, such as:
+- Monetary amounts: prices, fees, amounts, thresholds
+- Percentages: ownership, caps, holdbacks, discounts
+- Time periods: durations, deadlines, periods (in months, days, or years)
+- Jurisdictions: governing law, venue, jurisdiction
+- Types/categories: payment methods, resolution types, qualification types
+- Counts: numbers of items, seats, shares, etc.
+- Flags: boolean values for yes/no conditions
+
+Use descriptive names based on the actual terms in the document."""
+    
     def _parse_llm_response(
         self,
         response: str,
         clause: Clause,
         document_id: str,
-        matter_id: Optional[str]
+        matter_id: Optional[str],
+        document_type: Optional[str] = None
     ) -> List[DecisionAtom]:
         """
         Parse LLM response into DecisionAtom objects.
@@ -335,7 +415,7 @@ Now extract Decision Atoms from the clause above (extract only what is present):
                         logger.warning(f"Full response ({len(response)} chars):\n{response}")
                         logger.warning(f"Response (first 1000 chars): {response[:1000]}")
                         # Try fallback parsing instead of returning empty
-                        return self._fallback_parse(response, clause, document_id, matter_id)
+                        return self._fallback_parse(response, clause, document_id, matter_id, document_type)
             
             # Step 3: Additional cleanup (ENHANCED)
             json_str = json_str.strip()
@@ -442,7 +522,7 @@ Now extract Decision Atoms from the clause above (extract only what is present):
                         name=atom_name,
                         value=normalized_value,
                         value_type=value_type,
-                        source_type="LOI" if "LOI" in document_id.upper() else "SPA",
+                        source_type=document_type or ("LOI" if "LOI" in document_id.upper() else "SPA"),
                         source_ref=clause.id,
                         confidence_score=confidence,
                         matter_id=matter_id,
@@ -466,7 +546,7 @@ Now extract Decision Atoms from the clause above (extract only what is present):
             logger.warning(f"JSON string attempted ({len(json_str) if 'json_str' in locals() else 0} chars): {json_str[:1000] if 'json_str' in locals() else 'N/A'}")
             logger.warning(f"JSON decode error at position: {e.pos if hasattr(e, 'pos') else 'unknown'}")
             # Try fallback parsing
-            decision_atoms = self._fallback_parse(response, clause, document_id, matter_id)
+            decision_atoms = self._fallback_parse(response, clause, document_id, matter_id, document_type)
         except Exception as e:
             logger.error(f"Error parsing LLM response: {e}", exc_info=True)
         
@@ -609,7 +689,8 @@ Now extract Decision Atoms from the clause above (extract only what is present):
         response: str,
         clause: Clause,
         document_id: str,
-        matter_id: Optional[str]
+        matter_id: Optional[str],
+        document_type: Optional[str] = None
     ) -> List[DecisionAtom]:
         """
         Fallback parser for non-JSON LLM responses.
@@ -658,21 +739,28 @@ Now extract Decision Atoms from the clause above (extract only what is present):
         self,
         document_content: str,
         document_id: str,
-        matter_id: Optional[str]
+        matter_id: Optional[str],
+        document_type: Optional[str] = None
     ) -> List[DecisionAtom]:
         """
         Extract document-level Decision Atoms (not clause-specific).
         
-        Examples: industry, governing_law, purchase_price
+        Examples: industry, governing_law, purchase_price, pre_money_valuation, etc.
+        Adapts to document type for better extraction.
         """
-        logger.debug("Extracting document-level Decision Atoms")
+        logger.debug(f"Extracting document-level Decision Atoms (document type: {document_type})")
+        
+        # Get document-type specific context
+        document_type_context = self._get_document_type_context(document_type)
         
         prompt = f"""Extract document-level Decision Atoms from this legal document.
 
 Document Content (first 2000 chars):
 {document_content[:2000]}
 
-Extract these Decision Atoms if present:
+{document_type_context}
+
+Extract ANY document-level Decision Atoms that are explicitly mentioned. Common examples include:
 - industry: Industry type (e.g., "Healthcare", "SaaS") - return as string
 - governing_law: Governing law jurisdiction (e.g., "Delaware") - return as string
 - purchase_price: Purchase price amount - return as float. Look for formats like "EUR 107,500,000.00", "Enterprise Value EUR 107,500,000", or "107.5 million EUR". Extract the numeric value and currency if present.
@@ -705,7 +793,8 @@ Return ONLY the JSON object, no other text."""
                 response=response,
                 clause=Clause(id="document_level", title="Document", content=document_content, clause_type="document"),
                 document_id=document_id,
-                matter_id=matter_id
+                matter_id=matter_id,
+                document_type=document_type
             )
             return atoms
         except Exception as e:

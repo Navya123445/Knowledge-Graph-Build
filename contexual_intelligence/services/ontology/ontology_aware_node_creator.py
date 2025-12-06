@@ -127,10 +127,11 @@ If no missing nodes found, return: {{"nodes": []}}"""
             
             # Increase max_tokens significantly for GPT-5/o1 models which use tokens for reasoning
             # Need at least 10000-15000 tokens: reasoning (6000-9000) + content (4000-6000)
+            # But reduce for faster processing - use 8000 instead of 15000
             response = self.llm_service.generate_text(
                 prompt=prompt,
                 system_prompt=system_prompt,
-                max_tokens=15000  # Increased from 3000 to handle GPT-5 reasoning tokens
+                max_tokens=8000  # Reduced from 15000 to speed up processing
             )
             
             new_nodes = self._parse_node_response(response)
@@ -144,8 +145,12 @@ If no missing nodes found, return: {{"nodes": []}}"""
             logger.info(f"Created {len(filtered_nodes)} new ontology nodes")
             return filtered_nodes
             
+        except KeyboardInterrupt:
+            logger.warning("LLM call interrupted by user. Returning empty nodes list.")
+            return []
         except Exception as e:
-            logger.warning(f"Error creating ontology nodes: {e}")
+            logger.warning(f"Error creating ontology nodes: {e}. Continuing without new nodes.")
+            logger.debug(f"Error details: {type(e).__name__}: {str(e)}")
             return []
     
     def _parse_node_response(self, response: str) -> List[Dict[str, Any]]:

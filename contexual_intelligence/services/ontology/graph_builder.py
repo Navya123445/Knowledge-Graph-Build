@@ -178,11 +178,13 @@ class AutonomousGraphBuilder:
             # Entity linking (placeholder - just log for now)
             self._link_entities(document, matter_id)
             
-            # Step 3: Extract clauses
+            # Step 3: Extract clauses (with document type for adaptive extraction)
             logger.info("Extracting clauses from document...")
+            document_type = document.metadata.get("classified_type") or document.metadata.get("document_type")
             clauses = self.clause_segmentation.extract_clauses(
                 document_content=document.content,
-                document_id=document.id
+                document_id=document.id,
+                document_type=document_type
             )
             
             logger.info(f"Extracted {len(clauses)} clauses")
@@ -294,14 +296,16 @@ class AutonomousGraphBuilder:
                         # Never fail on dynamic extraction - continue
                         logger.warning(f"Error extracting dynamic nodes from clause {clause.id}, continuing: {e}")
                     
-                    # Extract Decision Atoms from clause
+                    # Extract Decision Atoms from clause (with document type for adaptive extraction)
                     # Note: This may return 0 atoms - that's normal and expected
                     logger.debug(f"Extracting Decision Atoms from clause: {clause.id}")
                     try:
+                        document_type = document.metadata.get("classified_type") or document.metadata.get("document_type")
                         decision_atoms = self.decision_atom_extractor.extract_from_clause(
                             clause=clause,
                             document_id=document.id,
-                            matter_id=matter_id
+                            matter_id=matter_id,
+                            document_type=document_type
                         )
                     except Exception as e:
                         # Never fail on Decision Atom extraction - continue building graph
@@ -1224,11 +1228,21 @@ class AutonomousGraphBuilder:
             
             return hybrid_summary
             
-        except Exception as e:
-            logger.error(f"Error in hybrid enhancement: {e}", exc_info=True)
+        except KeyboardInterrupt:
+            logger.warning("Hybrid enhancement interrupted by user. Returning partial results.")
             return {
                 "nodes_created": 0,
                 "edges_created": 0,
-                "validation_accuracy": 0.0
+                "validation_accuracy": 0.0,
+                "error": "interrupted"
+            }
+        except Exception as e:
+            logger.error(f"Error in hybrid enhancement: {e}", exc_info=True)
+            logger.warning("Continuing pipeline without hybrid enhancement results.")
+            return {
+                "nodes_created": 0,
+                "edges_created": 0,
+                "validation_accuracy": 0.0,
+                "error": str(e)
             }
 

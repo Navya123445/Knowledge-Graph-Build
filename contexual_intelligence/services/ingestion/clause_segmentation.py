@@ -1,8 +1,8 @@
 """
 Clause Segmentation Service
 
-Identifies and extracts indemnity-related clauses from LOI and SPA documents.
-Focuses on the LOI → SPA indemnity workflow.
+Identifies and extracts clauses from legal documents.
+Document-type agnostic - adapts to different document types (M&A, Venture Capital, Commercial, etc.).
 """
 
 import re
@@ -16,18 +16,46 @@ logger = logging.getLogger(__name__)
 
 class ClauseSegmentationService:
     """
-    Service for segmenting documents into indemnity-related clauses.
+    Service for segmenting documents into clauses.
     
-    Identifies:
-    - Indemnity clauses
-    - Limitations of liability
-    - Survival clauses
-    - Escrow clauses
-    - Dispute resolution clauses
+    Document-type agnostic - adapts to different document types:
+    - M&A: Indemnity, Survival, Escrow, etc.
+    - Venture Capital: Investment, Valuation, Vesting, Conversion, etc.
+    - Commercial: Payment, Delivery, Termination, etc.
+    - Employment: Compensation, Benefits, Termination, etc.
     """
     
-    # Clause type patterns (keywords to identify clause types)
-    CLAUSE_PATTERNS = {
+    # Universal clause patterns (work across document types)
+    UNIVERSAL_PATTERNS = {
+        "governing_law": [
+            r"governing.*law",
+            r"choice.*law",
+            r"jurisdiction",
+            r"venue",
+            r"applicable.*law"
+        ],
+        "dispute_resolution": [
+            r"dispute.*resolution",
+            r"arbitration",
+            r"mediation",
+            r"litigation"
+        ],
+        "termination": [
+            r"termination",
+            r"expiration",
+            r"end.*agreement",
+            r"cancel.*agreement"
+        ],
+        "payment": [
+            r"payment",
+            r"purchase.*price",
+            r"consideration",
+            r"compensation"
+        ]
+    }
+    
+    # M&A-specific clause patterns
+    MNA_PATTERNS = {
         "indemnification": [
             r"indemnif",
             r"indemnity",
@@ -55,41 +83,129 @@ class ClauseSegmentationService:
             r"escrow.*amount",
             r"escrow.*fund",
             r"escrow.*holdback"
-        ],
-        "dispute_resolution": [
-            r"dispute.*resolution",
-            r"arbitration",
-            r"governing.*law",
-            r"jurisdiction",
-            r"venue",
-            r"choice.*law"
         ]
     }
     
+    # Venture Capital-specific clause patterns
+    VC_PATTERNS = {
+        "investment": [
+            r"investment",
+            r"investment.*amount",
+            r"purchase.*shares",
+            r"subscription"
+        ],
+        "valuation": [
+            r"valuation",
+            r"pre.*money",
+            r"post.*money",
+            r"price.*share"
+        ],
+        "liquidation_preference": [
+            r"liquidation.*preference",
+            r"preference.*multiple",
+            r"preference.*amount"
+        ],
+        "conversion": [
+            r"conversion",
+            r"convertible",
+            r"conversion.*ratio",
+            r"automatic.*conversion"
+        ],
+        "vesting": [
+            r"vesting",
+            r"vest.*schedule",
+            r"vest.*period",
+            r"cliff"
+        ],
+        "board": [
+            r"board.*directors",
+            r"board.*composition",
+            r"board.*seats",
+            r"observer"
+        ],
+        "anti_dilution": [
+            r"anti.*dilution",
+            r"weighted.*average",
+            r"full.*ratchet"
+        ],
+        "option_pool": [
+            r"option.*pool",
+            r"equity.*incentive",
+            r"reserved.*shares"
+        ]
+    }
+    
+    # Combined clause patterns (will be built dynamically)
+    CLAUSE_PATTERNS = {}
+    
     def __init__(self):
         """Initialize clause segmentation service"""
+        # Start with universal patterns
+        self.CLAUSE_PATTERNS = self.UNIVERSAL_PATTERNS.copy()
         # Compile regex patterns for performance
+        self._compile_patterns()
+    
+    def _compile_patterns(self):
+        """Compile regex patterns for performance"""
         self.compiled_patterns = {
             clause_type: [re.compile(pattern, re.IGNORECASE) for pattern in patterns]
             for clause_type, patterns in self.CLAUSE_PATTERNS.items()
         }
     
+    def set_document_type(self, document_type: Optional[str] = None):
+        """
+        Adapt clause patterns based on document type.
+        
+        Args:
+            document_type: Document type (LOI, SPA, Term Sheet, etc.)
+        """
+        # Reset to universal patterns
+        self.CLAUSE_PATTERNS = self.UNIVERSAL_PATTERNS.copy()
+        
+        if not document_type:
+            return
+        
+        doc_type_lower = document_type.lower()
+        
+        # Add M&A patterns
+        if "loi" in doc_type_lower or "spa" in doc_type_lower or "purchase agreement" in doc_type_lower or "m&a" in doc_type_lower:
+            self.CLAUSE_PATTERNS.update(self.MNA_PATTERNS)
+            logger.info("Using M&A-specific clause patterns")
+        
+        # Add Venture Capital patterns
+        elif "term sheet" in doc_type_lower or "venture" in doc_type_lower or "seed" in doc_type_lower or "series" in doc_type_lower:
+            self.CLAUSE_PATTERNS.update(self.VC_PATTERNS)
+            logger.info("Using Venture Capital-specific clause patterns")
+        
+        # Recompile patterns
+        self._compile_patterns()
+    
     def extract_clauses(
         self,
         document_content: str,
-        document_id: str
+        document_id: str,
+        document_type: Optional[str] = None
     ) -> List[Clause]:
         """
-        Extract indemnity-related clauses from document content.
+        Extract clauses from document content.
+        
+        Adapts to document type to extract relevant clauses:
+        - M&A documents: Indemnity, Survival, Escrow, etc.
+        - Venture Capital: Investment, Valuation, Vesting, etc.
+        - Other documents: Universal clauses (Governing Law, Payment, etc.)
         
         Args:
             document_content: Full document text
             document_id: Document identifier
+            document_type: Optional document type for pattern adaptation
         
         Returns:
             List of Clause objects
         """
-        logger.info(f"Extracting clauses from document: {document_id}")
+        logger.info(f"Extracting clauses from document: {document_id} (type: {document_type or 'unknown'})")
+        
+        # Adapt patterns to document type
+        self.set_document_type(document_type)
         
         # Split document into potential clause sections
         sections = self._split_into_sections(document_content)
@@ -113,6 +229,22 @@ class ClauseSegmentationService:
                 if clause:
                     clauses.append(clause)
                     logger.debug(f"Extracted {clause_type} clause: {clause.title[:50]}...")
+        
+        # If no clauses found with patterns, extract all sections as generic clauses
+        if len(clauses) == 0 and len(sections) > 0:
+            logger.info("No pattern-matched clauses found. Extracting all sections as generic clauses.")
+            for section_idx, (section_text, start_pos, end_pos) in enumerate(sections):
+                if len(section_text.strip()) > 100:  # Minimum length
+                    clause = self._create_clause(
+                        section_text=section_text,
+                        clause_type="general",
+                        document_id=document_id,
+                        start_pos=start_pos,
+                        end_pos=end_pos,
+                        section_index=section_idx
+                    )
+                    if clause:
+                        clauses.append(clause)
         
         logger.info(f"Extracted {len(clauses)} clauses from document {document_id}")
         return clauses
@@ -175,7 +307,7 @@ class ClauseSegmentationService:
             section_text: Section text to classify
         
         Returns:
-            Clause type or None if not indemnity-related
+            Clause type or None if no match found
         """
         # Check each clause type pattern
         for clause_type, patterns in self.compiled_patterns.items():

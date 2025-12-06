@@ -358,8 +358,6 @@ client.initialize_schema()
 - **API Documentation:** http://localhost:8000/docs (when API is running)
 - **Neo4j Browser:** http://localhost:7474
 - **Configuration Guide:** `contexual_intelligence/CONFIGURATION_GUIDE.md`
-- **Gap Analysis:** `contexual_intelligence/GAP_ANALYSIS.md`
-- **Ripple Changes:** `contexual_intelligence/RIPPLE_CHANGE_IMPLEMENTATION.md`
 
 ---
 
