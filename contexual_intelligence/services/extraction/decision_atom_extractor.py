@@ -10,6 +10,7 @@ import re
 from typing import List, Dict, Any, Optional
 from config.schemas import DecisionAtom, Clause
 from config.ontology_schema import TermType
+from config.document_type_repository import get_document_config, DocumentCategory
 from services.generation.llm_service import LLMService
 import logging
 import uuid
@@ -40,7 +41,8 @@ class DecisionAtomExtractor:
         clause: Clause,
         document_id: str,
         matter_id: Optional[str] = None,
-        document_type: Optional[str] = None
+        document_type: Optional[str] = None,
+        document_title: Optional[str] = None
     ) -> List[DecisionAtom]:
         """
         Extract Decision Atoms from a single clause.
@@ -62,7 +64,7 @@ class DecisionAtomExtractor:
         logger.debug(f"Extracting Decision Atoms from clause: {clause.id} (type: {clause.clause_type})")
         
         # Build extraction prompt based on clause type and document type
-        prompt = self._build_extraction_prompt(clause, document_type)
+        prompt = self._build_extraction_prompt(clause, document_type, document_title)
         
         try:
             # System prompt to enforce JSON output - ENHANCED for better compliance
@@ -87,12 +89,11 @@ INVALID FORMATS (DO NOT USE):
 Return ONLY the JSON object starting with { and ending with }."""
             
             # Call LLM for extraction
-            # Increase max_tokens for GPT-5/o1 models which use tokens for reasoning
-            # Need at least 2000-3000 tokens: reasoning (1000-1500) + content (500-1000)
+            # Call LLM for extraction
             response = self.llm_service.generate_text(
                 prompt=prompt,
                 system_prompt=system_prompt,
-                max_tokens=3000  # Increased from 1000 to handle GPT-5 reasoning tokens
+                max_tokens=3000
             )
             
             # Debug: Log FULL LLM response for troubleshooting
@@ -129,148 +130,177 @@ Return ONLY the JSON object starting with { and ending with }."""
         clauses: List[Clause],
         document_id: str,
         matter_id: Optional[str] = None,
-        document_type: Optional[str] = None
+        document_type: Optional[str] = None,
+        document_title: Optional[str] = None
     ) -> List[DecisionAtom]:
         """
-        Extract Decision Atoms from entire document (all clauses).
+        TWO-PHASE AUTONOMOUS EXTRACTION:
         
-        This method is DYNAMIC and FLEXIBLE:
-        - Extracts whatever Decision Atoms are present across all clauses
-        - Returns empty list if no Decision Atoms are found (this is normal)
-        - Never fails - always returns a list (empty or with atoms)
-        - Different documents will have different Decision Atoms - this is expected
+        Phase 1: Comprehensive Extraction - Extract ALL structured data from document
+        Phase 2: Template-Based Filtering - Filter/map based on document type repository
+        
+        This method is fully autonomous and extracts everything first, then filters.
         
         Args:
             document_content: Full document text
             clauses: List of extracted clauses
             document_id: Document identifier
             matter_id: Optional matter identifier
+            document_type: Optional document type (used for Phase 2 filtering)
+            document_title: Optional document title (used for Phase 2 filtering and metadata extraction)
         
         Returns:
-            List of DecisionAtom objects from all clauses (empty list if none found - this is normal)
+            List of DecisionAtom objects (filtered and mapped based on document type)
         """
-        logger.info(f"Extracting Decision Atoms from document: {document_id} (processing {len(clauses)} clauses)")
+        logger.info(f"Starting TWO-PHASE extraction from document: {document_id} (processing {len(clauses)} clauses)")
         
+        # PHASE 1: COMPREHENSIVE EXTRACTION - Extract ALL structured data
+        logger.info("PHASE 1: Comprehensive extraction (extracting ALL structured data)")
         all_atoms = []
         
-        # Extract from each clause (each clause may have 0 or more Decision Atoms)
+        # Extract metadata from document title/filename first
+        metadata_atoms = self._extract_metadata_from_title(document_title, document_id, matter_id)
+        all_atoms.extend(metadata_atoms)
+        if metadata_atoms:
+            logger.info(f"Extracted {len(metadata_atoms)} Decision Atoms from document metadata")
+        
+        # Extract from each clause (comprehensive extraction - no filtering)
         for clause in clauses:
             try:
-                atoms = self.extract_from_clause(clause, document_id, matter_id, document_type)
+                atoms = self.extract_from_clause(clause, document_id, matter_id, document_type, document_title)
                 all_atoms.extend(atoms)
             except Exception as e:
                 # Never fail on individual clause - continue processing
                 logger.warning(f"Error extracting from clause {clause.id}, continuing: {e}")
                 continue
         
-        # Also try to extract from full document for document-level terms
+        # Extract from full document for document-level terms
         try:
             document_atoms = self._extract_document_level_atoms(
-                document_content, document_id, matter_id, document_type
+                document_content, document_id, matter_id, document_type, document_title
             )
             all_atoms.extend(document_atoms)
         except Exception as e:
             # Never fail on document-level extraction - continue
             logger.warning(f"Error extracting document-level atoms, continuing: {e}")
         
-        if len(all_atoms) == 0:
-            logger.info(f"No Decision Atoms extracted from document {document_id} - this is normal for some documents")
-        else:
-            logger.info(f"Total Decision Atoms extracted: {len(all_atoms)} (from {len(clauses)} clauses)")
+        logger.info(f"PHASE 1 Complete: Extracted {len(all_atoms)} Decision Atoms (comprehensive, unfiltered)")
         
+        # PHASE 2: TEMPLATE-BASED FILTERING - Filter/map based on document type
+        if document_type or document_title:
+            logger.info("PHASE 2: Template-based filtering (using document type repository)")
+            filtered_atoms = self._filter_and_map_atoms(all_atoms, document_type, document_title)
+            logger.info(f"PHASE 2 Complete: Filtered to {len(filtered_atoms)} relevant Decision Atoms")
+            return filtered_atoms
+        
+        # If no document type info, return all extracted atoms
+        logger.info("No document type info available - returning all extracted atoms (no filtering)")
         return all_atoms
     
-    def _build_extraction_prompt(self, clause: Clause, document_type: Optional[str] = None) -> str:
+    def _build_extraction_prompt(self, clause: Clause, document_type: Optional[str] = None, document_title: Optional[str] = None) -> str:
         """
-        Build LLM prompt for Decision Atom extraction.
+        Build comprehensive LLM prompt for Decision Atom extraction.
         
-        This prompt is DYNAMIC and DOCUMENT-TYPE AWARE - it extracts whatever Decision Atoms 
-        are present, adapting to the document type (M&A, Venture Capital, Commercial, etc.).
+        PHASE 1: COMPREHENSIVE EXTRACTION - Extract ALL structured data without filtering.
+        This prompt is document-type agnostic and extracts everything, then filtering happens later.
         
         Args:
             clause: Clause to extract from
-            document_type: Optional document type (LOI, SPA, Term Sheet, etc.) for context
+            document_type: Optional document type (for logging only, not used in prompt)
+            document_title: Optional document title (for logging only, not used in prompt)
         
         Returns:
-            Prompt string
+            Comprehensive extraction prompt string
         """
         # Limit clause content for prompt
         clause_content = clause.content[:3000]  # First 3000 chars
         
-        # Build document-type specific examples
-        document_type_context = self._get_document_type_context(document_type)
-        
-        prompt = f"""You are a legal document analyst. Extract Decision Atoms (typed legal terms) from this {clause.clause_type} clause.
+        prompt = f"""You are a comprehensive legal document analyst. Extract ALL structured data and typed legal terms (Decision Atoms) from this clause.
 
 Clause Title: {clause.title}
 Clause Content:
 {clause_content}
 
-{document_type_context}
+COMPREHENSIVE EXTRACTION INSTRUCTIONS:
+Extract EVERY structured piece of information you can find. Do NOT filter or limit based on document type.
+Extract ALL of the following types of data if present:
 
-EXTRACTION INSTRUCTIONS:
-1. Extract ANY typed legal terms (Decision Atoms) that are EXPLICITLY mentioned in the clause
-2. Decision Atoms are specific, quantifiable legal terms with clear values (percentages, amounts, time periods, jurisdictions, etc.)
-3. Use descriptive names based on the actual terms in the document (e.g., "pre_money_valuation", "liquidation_preference_multiple", "vesting_cliff_months")
-4. Extract the EXACT value mentioned in the clause
-5. If NO Decision Atoms are found, return: {{"decision_atoms": []}}
-6. Return ONLY valid JSON, no explanatory text
+1. **DATES**: Any dates mentioned (entry_date, apprehension_date, filing_date, service_date, hearing_date, birth_date, order_date, etc.)
+2. **NAMES**: Any person names, entity names, respondent names, party names (respondent_name, party_name, etc.)
+3. **IDENTIFIERS**: Any IDs, numbers, case numbers (a_number, case_number, document_id, registration_number, etc.)
+4. **LOCATIONS**: Any locations, jurisdictions, venues (apprehension_location, entry_location, jurisdiction, venue, governing_law, etc.)
+5. **MONETARY AMOUNTS**: Any monetary values, prices, amounts, thresholds (purchase_price, investment_amount, cap_amount, basket_amount, etc.)
+6. **PERCENTAGES**: Any percentages, ratios, ownership stakes (cap_percent, escrow_percent, ownership_percent, etc.)
+7. **TIME PERIODS**: Any durations, deadlines, periods in months/days/years (survival_months, escrow_duration, notice_period, etc.)
+8. **CATEGORIES/TYPES**: Any types, categories, classifications (basket_type, dispute_resolution, industry, etc.)
+9. **COUNTS**: Any numbers, counts, quantities (board_seats, number_of_shares, etc.)
+10. **BOOLEAN FLAGS**: Any yes/no conditions, flags (ineffective_assistance, has_attorney, etc.)
+11. **ANY OTHER STRUCTURED DATA**: Extract anything else with a clear value
+
+CRITICAL RULES:
+- Extract EVERYTHING - do not filter based on document type
+- Use descriptive names based on actual terms in the document
+- Extract the EXACT value mentioned
+- If NO structured data found, return: {{"decision_atoms": []}}
+- Return ONLY valid JSON, no explanatory text
 
 VALUE TYPES:
 - float: For percentages, monetary amounts, ratios (e.g., 15.0, 107500000.0)
 - int: For counts, months, days, years (e.g., 24, 18, 45)
-- string: For jurisdictions, types, categories (e.g., "Delaware", "first_dollar", "arbitration")
+- string: For jurisdictions, types, categories, names, dates, locations, IDs (e.g., "Delaware", "first_dollar", "March 2, 2022", "Farmville, Virginia")
 - boolean: For yes/no flags (e.g., true, false)
 
 Example response format:
 {{
     "decision_atoms": [
         {{
-            "name": "pre_money_valuation",
-            "value": 9500000.0,
-            "value_type": "float",
+            "name": "entry_date",
+            "value": "May 8, 2019",
+            "value_type": "string",
             "confidence": 0.95,
-            "context": "Pre-Money Valuation: USD $9.5 million"
+            "context": "Entered the United States on or about May 8, 2019"
         }},
         {{
-            "name": "investment_amount",
-            "value": 2500000.0,
+            "name": "apprehension_location",
+            "value": "Farmville, Virginia",
+            "value_type": "string",
+            "confidence": 0.95,
+            "context": "Apprehended at: Farmville, Virginia"
+        }},
+        {{
+            "name": "purchase_price",
+            "value": 107500000.0,
             "value_type": "float",
             "confidence": 0.95,
-            "context": "Investment: Up to USD $2.5 million"
+            "context": "Purchase Price: EUR 107,500,000.00"
         }}
     ]
 }}
 
 If no Decision Atoms are found, return: {{"decision_atoms": []}}
 
-Now extract Decision Atoms from the clause above (extract only what is present):"""
+Now extract ALL structured data from the clause above:"""
         
         return prompt
     
-    def _get_document_type_context(self, document_type: Optional[str] = None) -> str:
+    def _get_document_type_context(self, document_type: Optional[str] = None, document_title: Optional[str] = None) -> str:
         """
-        Get document-type specific context for Decision Atom extraction.
+        Get document-type specific context for Decision Atom extraction using repository.
         
         Args:
             document_type: Document type (LOI, SPA, Term Sheet, etc.)
+            document_title: Optional document title for better detection
         
         Returns:
             Context string with examples for the document type
         """
-        if not document_type:
-            return """COMMON DECISION ATOMS (extract if found - but extract ANY typed terms you find):
-- Monetary amounts: purchase_price, investment_amount, valuation, escrow_amount, etc.
-- Percentages: cap_percent, escrow_percent, ownership_percent, etc.
-- Time periods: survival_months, vesting_period_months, notice_period_days, etc.
-- Jurisdictions: governing_law, jurisdiction, venue
-- Types/categories: basket_type, dispute_resolution, industry, etc.
-- Counts: number_of_shares, number_of_directors, etc."""
+        # Use repository to detect document category
+        doc_config = get_document_config(document_title=document_title, document_type=document_type)
         
-        doc_type_lower = document_type.lower()
-        
-        if "term sheet" in doc_type_lower or "venture" in doc_type_lower:
-            return """This appears to be a VENTURE CAPITAL TERM SHEET. Extract Decision Atoms such as:
+        if doc_config:
+            category = doc_config.category
+            if category == DocumentCategory.VENTURE_CAPITAL:
+                return """This appears to be a VENTURE CAPITAL TERM SHEET. Extract Decision Atoms such as:
 - pre_money_valuation: Pre-money valuation amount (float)
 - investment_amount: Total investment amount (float)
 - post_money_ownership_percent: Investor ownership percentage post-money (float)
@@ -284,35 +314,94 @@ Now extract Decision Atoms from the clause above (extract only what is present):
 - governing_law: Governing law jurisdiction (string)
 - exclusivity_days: Exclusivity period in days (int)
 - And ANY other typed legal terms with specific values"""
-        
-        elif "loi" in doc_type_lower or "letter of intent" in doc_type_lower:
-            return """This appears to be a LETTER OF INTENT (LOI). Extract Decision Atoms such as:
-- purchase_price: Purchase price amount (float)
+            
+            elif category == DocumentCategory.MA:
+                return """This appears to be a LETTER OF INTENT (LOI) or STOCK PURCHASE AGREEMENT (SPA). Extract Decision Atoms such as:
+
+PRICING & ECONOMIC TERMS:
+- base_purchase_price: Base purchase price amount (float) - prefer this over purchase_price
+- purchase_price: Purchase price amount (float) - use if base_purchase_price not found
+- enterprise_value: Enterprise value amount (float)
+- price_adjustment: Description of price adjustment mechanism (string) - e.g., "Post-closing true-up based on Actual Closing Net Debt and Actual Closing Working Capital"
+- payment_terms: Payment terms description (string) - e.g., "Wire transfer on Closing Date to Seller's designated account"
+- currency: Currency code (string) - e.g., "EUR", "USD", "GBP"
+
+INDEMNIFICATION TERMS (if specified in LOI):
 - cap_percent: Indemnification cap percentage (float)
+- cap_basis: Cap basis - "purchase_price" or "deal_value" (string)
 - basket_type: Basket type - "first_dollar", "deductible", or "tipping" (string)
 - basket_amount: Basket threshold amount (float)
+- de_minimis: De minimis threshold amount (float)
 - survival_general_months: General representations survival period in months (int)
 - survival_fundamental_months: Fundamental representations survival period in months (int)
 - escrow_percent: Escrow holdback percentage (float)
 - escrow_duration: Escrow duration in months (int)
-- governing_law: Governing law jurisdiction (string)
+- escrow_amount: Escrow amount (float)
+
+WARRANTIES & REPRESENTATIONS:
+- seller_warranties: Description of seller warranties (string) - e.g., "customary business, tax, and fundamental warranties"
+- buyer_warranties: Description of buyer warranties (string) - e.g., "standard capacity and authority representations"
+- indemnities: Description of indemnification scope (string) - e.g., "pre-Closing tax liabilities and specified identified risks"
+- limitations: Description of limitations (string) - e.g., "monetary caps, de minimis/basket thresholds, and time-limits"
+
+CONDITIONS & TERMS:
+- closing_date: Closing date or target date (string) - e.g., "February 2025"
+- regulatory_approvals_condition: Whether regulatory approvals are required (boolean)
+- works_council_consultation_condition: Whether works council consultation is required (boolean)
+- carve_out_actions_condition: Whether carve-out actions are required (boolean)
+- accuracy_of_warranties_condition: Whether accuracy of warranties is a condition (boolean)
+
+PARTIES:
+- seller: Seller name or description (string)
+- buyer: Buyer name or description (string)
+- seller_name: Specific seller name if mentioned (string)
+- buyer_name: Specific buyer name if mentioned (string)
+- sellers_guarantor_name: Seller's guarantor name (string)
+- buyers_guarantor_name: Buyer's guarantor name (string)
+- guarantors: Description of guarantors (string) - e.g., "Seller's and Buyer's Guarantors"
+- target_company: Target company name (string)
+
+LEGAL PROVISIONS:
+- governing_law: Governing law jurisdiction (string) - e.g., "Swedish law"
+- dispute_resolution: Dispute resolution method (string) - e.g., "Arbitration in Stockholm under the SCC Arbitration Institute Rules"
+- location: Location for dispute resolution (string) - e.g., "Stockholm"
+- arbitration_institute: Arbitration institute name (string) - e.g., "SCC Arbitration Institute"
+- notice_period: Notice period in days (int)
+
+BINDING/NON-BINDING:
+- binding_provisions: Which provisions are binding (string) - e.g., "Exclusivity and Confidentiality provisions"
+- non_binding_provisions: Which provisions are non-binding (string) - e.g., "Sections 9 and 12 of this LOI"
+- And ANY other typed legal terms with specific values"""
+            
+            elif category == DocumentCategory.IMMIGRATION:
+                return """This appears to be an IMMIGRATION DOCUMENT. Extract Decision Atoms such as:
+- respondent_name: Name of respondent (string)
+- a_number: Alien registration number (string)
+- nationality: Country of nationality (string)
+- date_of_birth: Date of birth (string)
+- entry_location: Location of entry into US (string)
+- entry_date: Date of entry (string)
+- apprehension_location: Location of apprehension (string)
+- apprehension_date: Date of apprehension (string)
+- removal_grounds: Grounds for removal (string)
+- hearing_date: Date of hearing (string)
+- in_absentia_order_date: Date of in absentia order (string)
+- ineffective_assistance: Whether ineffective assistance of counsel is claimed (boolean)
 - And ANY other typed legal terms with specific values"""
         
-        elif "spa" in doc_type_lower or "purchase agreement" in doc_type_lower:
-            return """This appears to be a STOCK PURCHASE AGREEMENT (SPA). Extract Decision Atoms such as:
-- purchase_price: Purchase price amount (float)
-- cap_percent: Indemnification cap percentage (float)
-- basket_type: Basket type - "first_dollar", "deductible", or "tipping" (string)
-- basket_amount: Basket threshold amount (float)
-- survival_general_months: General representations survival period in months (int)
-- survival_fundamental_months: Fundamental representations survival period in months (int)
-- escrow_percent: Escrow holdback percentage (float)
-- escrow_duration: Escrow duration in months (int)
-- governing_law: Governing law jurisdiction (string)
-- dispute_resolution: Dispute resolution method (string)
-- And ANY other typed legal terms with specific values"""
+        # Fallback to old logic if repository doesn't match
+        if not document_type:
+            return """COMMON DECISION ATOMS (extract if found - but extract ANY typed terms you find):
+- Monetary amounts: purchase_price, investment_amount, valuation, escrow_amount, etc.
+- Percentages: cap_percent, escrow_percent, ownership_percent, etc.
+- Time periods: survival_months, vesting_period_months, notice_period_days, etc.
+- Jurisdictions: governing_law, jurisdiction, venue
+- Types/categories: basket_type, dispute_resolution, industry, etc.
+- Counts: number_of_shares, number_of_directors, etc."""
         
-        else:
+        doc_type_lower = document_type.lower()
+        
+        if "term sheet" in doc_type_lower or "venture" in doc_type_lower:
             return """Extract ANY typed legal terms (Decision Atoms) with specific values, such as:
 - Monetary amounts: prices, fees, amounts, thresholds
 - Percentages: ownership, caps, holdbacks, discounts
@@ -740,40 +829,67 @@ Use descriptive names based on the actual terms in the document."""
         document_content: str,
         document_id: str,
         matter_id: Optional[str],
-        document_type: Optional[str] = None
+        document_type: Optional[str] = None,
+        document_title: Optional[str] = None
     ) -> List[DecisionAtom]:
         """
-        Extract document-level Decision Atoms (not clause-specific).
+        Extract document-level Decision Atoms (comprehensive extraction - no filtering).
         
-        Examples: industry, governing_law, purchase_price, pre_money_valuation, etc.
-        Adapts to document type for better extraction.
+        PHASE 1: Extract ALL document-level structured data without filtering.
+        Examples: industry, governing_law, purchase_price, respondent_name, a_number, etc.
         """
-        logger.debug(f"Extracting document-level Decision Atoms (document type: {document_type})")
+        logger.debug(f"Extracting document-level Decision Atoms (comprehensive extraction)")
         
-        # Get document-type specific context
-        document_type_context = self._get_document_type_context(document_type)
-        
-        prompt = f"""Extract document-level Decision Atoms from this legal document.
+        prompt = f"""Extract ALL document-level structured data and Decision Atoms from this legal document.
 
-Document Content (first 2000 chars):
-{document_content[:2000]}
+Document Content (first 3000 chars):
+{document_content[:3000]}
 
-{document_type_context}
+COMPREHENSIVE EXTRACTION INSTRUCTIONS:
+Extract EVERY structured piece of information you can find at the document level. Do NOT filter.
 
-Extract ANY document-level Decision Atoms that are explicitly mentioned. Common examples include:
-- industry: Industry type (e.g., "Healthcare", "SaaS") - return as string
-- governing_law: Governing law jurisdiction (e.g., "Delaware") - return as string
-- purchase_price: Purchase price amount - return as float. Look for formats like "EUR 107,500,000.00", "Enterprise Value EUR 107,500,000", or "107.5 million EUR". Extract the numeric value and currency if present.
+Extract ALL of the following types of data if present:
+1. **DATES**: Any dates mentioned (entry_date, filing_date, service_date, hearing_date, etc.)
+2. **NAMES**: Any person names, entity names, respondent names (respondent_name, party_name, etc.)
+3. **IDENTIFIERS**: Any IDs, numbers, case numbers (a_number, case_number, document_id, etc.)
+4. **LOCATIONS**: Any locations, jurisdictions, venues (jurisdiction, venue, governing_law, etc.)
+5. **MONETARY AMOUNTS**: Any monetary values, prices, amounts (purchase_price, investment_amount, etc.)
+6. **PERCENTAGES**: Any percentages, ratios (cap_percent, escrow_percent, etc.)
+7. **TIME PERIODS**: Any durations, deadlines (survival_months, escrow_duration, etc.)
+8. **CATEGORIES/TYPES**: Any types, categories (basket_type, dispute_resolution, industry, etc.)
+9. **COUNTS**: Any numbers, counts (board_seats, number_of_shares, etc.)
+10. **BOOLEAN FLAGS**: Any yes/no conditions (ineffective_assistance, etc.)
+11. **ANY OTHER STRUCTURED DATA**: Extract anything else with a clear value
+
+CRITICAL RULES:
+- Extract EVERYTHING - do not filter based on document type
+- Use descriptive names based on actual terms in the document
+- Extract the EXACT value mentioned
+- If NO structured data found, return: {{"decision_atoms": []}}
+- Return ONLY valid JSON, no explanatory text
+
+VALUE TYPES:
+- float: For percentages, monetary amounts, ratios
+- int: For counts, months, days, years
+- string: For jurisdictions, types, categories, names, dates, locations, IDs
+- boolean: For yes/no flags
 
 Return ONLY a valid JSON object:
 {{
     "decision_atoms": [
         {{
-            "name": "industry",
-            "value": "Healthcare",
+            "name": "governing_law",
+            "value": "Delaware",
             "value_type": "string",
             "confidence": 0.9,
-            "context": "relevant text"
+            "context": "Governing Law: Delaware"
+        }},
+        {{
+            "name": "purchase_price",
+            "value": 107500000.0,
+            "value_type": "float",
+            "confidence": 0.95,
+            "context": "Purchase Price: EUR 107,500,000.00"
         }}
     ]
 }}
@@ -783,7 +899,7 @@ Return ONLY the JSON object, no other text."""
         try:
             system_prompt = """You are a legal document analyst. You must respond with valid JSON only. Do not include any explanatory text, markdown formatting, or code blocks. Return only the JSON object."""
             
-            # Increase max_tokens for GPT-5/o1 models
+            # Call LLM for extraction
             response = self.llm_service.generate_text(
                 prompt=prompt,
                 system_prompt=system_prompt,
@@ -840,4 +956,211 @@ Return ONLY the JSON object, no other text."""
             enhanced_atoms.append(atom)
         
         return enhanced_atoms
+    
+    def _extract_metadata_from_title(
+        self,
+        document_title: Optional[str],
+        document_id: str,
+        matter_id: Optional[str]
+    ) -> List[DecisionAtom]:
+        """
+        Extract metadata from document title/filename automatically.
+        
+        Examples:
+        - "(María Isabel Ramos-Lopez) Form I-862" -> respondent_name: "María Isabel Ramos-Lopez"
+        - "A-123-456-789" -> a_number: "A-123-456-789"
+        - Extract names, IDs, case numbers, etc. from filename
+        
+        Args:
+            document_title: Document title/filename
+            document_id: Document identifier
+            matter_id: Optional matter identifier
+        
+        Returns:
+            List of DecisionAtom objects extracted from metadata
+        """
+        if not document_title:
+            return []
+        
+        metadata_atoms = []
+        
+        # Extract respondent name from filename patterns like "(Name) Document Title"
+        name_pattern = r'\(([^)]+)\)'
+        name_match = re.search(name_pattern, document_title)
+        if name_match:
+            respondent_name = name_match.group(1).strip()
+            if respondent_name and len(respondent_name) > 2:  # Valid name
+                atom = DecisionAtom(
+                    atom_id=f"atom_{uuid.uuid4().hex[:12]}",
+                    name="respondent_name",
+                    value=respondent_name,
+                    value_type="string",
+                    source_type="Metadata",
+                    source_ref=document_id,
+                    confidence_score=0.95,
+                    matter_id=matter_id,
+                    tenant_id="default",
+                    metadata={
+                        "context": f"Extracted from document title: {document_title}",
+                        "extracted_from": "document_title"
+                    }
+                )
+                metadata_atoms.append(atom)
+                logger.info(f"Extracted respondent_name from title: {respondent_name}")
+        
+        # Extract A-number patterns like "A-123-456-789" or "A 123 456 789"
+        a_number_patterns = [
+            r'A[-\s]?(\d{3}[-\s]?\d{3}[-\s]?\d{3})',
+            r'A[-\s]?(\d{9})',
+            r'A[-\s]?(\d{3}-\d{3}-\d{3})'
+        ]
+        for pattern in a_number_patterns:
+            a_match = re.search(pattern, document_title, re.IGNORECASE)
+            if a_match:
+                a_number = f"A-{a_match.group(1).replace(' ', '-').replace('_', '-')}"
+                # Format as A-XXX-XXX-XXX
+                if len(a_number) > 3:
+                    atom = DecisionAtom(
+                        atom_id=f"atom_{uuid.uuid4().hex[:12]}",
+                        name="a_number",
+                        value=a_number,
+                        value_type="string",
+                        source_type="Metadata",
+                        source_ref=document_id,
+                        confidence_score=0.90,
+                        matter_id=matter_id,
+                        tenant_id="default",
+                        metadata={
+                            "context": f"Extracted from document title: {document_title}",
+                            "extracted_from": "document_title"
+                        }
+                    )
+                    metadata_atoms.append(atom)
+                    logger.info(f"Extracted a_number from title: {a_number}")
+                    break
+        
+        # Extract case number patterns (more specific to avoid matching "Notice")
+        case_patterns = [
+            r'Case[-\s]?[#No]?[:\s]?([A-Z0-9-]{3,})',  # At least 3 chars, avoids "tice" from "Notice"
+            r'Case[-\s]?Number[:\s]?([A-Z0-9-]{3,})',  # At least 3 chars
+            r'\bNo[.\s]?([A-Z0-9-]{3,})\b'  # Word boundary, at least 3 chars
+        ]
+        for pattern in case_patterns:
+            case_match = re.search(pattern, document_title, re.IGNORECASE)
+            if case_match:
+                case_number = case_match.group(1).strip()
+                # Additional validation: ensure it's not just part of another word
+                if len(case_number) >= 3 and case_number.lower() not in ['tice', 'notice', 'appear']:
+                    atom = DecisionAtom(
+                        atom_id=f"atom_{uuid.uuid4().hex[:12]}",
+                        name="case_number",
+                        value=case_number,
+                        value_type="string",
+                        source_type="Metadata",
+                        source_ref=document_id,
+                        confidence_score=0.85,
+                        matter_id=matter_id,
+                        tenant_id="default",
+                        metadata={
+                            "context": f"Extracted from document title: {document_title}",
+                            "extracted_from": "document_title"
+                        }
+                    )
+                    metadata_atoms.append(atom)
+                    logger.info(f"Extracted case_number from title: {case_number}")
+                    break
+        
+        return metadata_atoms
+    
+    def _filter_and_map_atoms(
+        self,
+        all_atoms: List[DecisionAtom],
+        document_type: Optional[str],
+        document_title: Optional[str]
+    ) -> List[DecisionAtom]:
+        """
+        PHASE 2: Filter and map extracted Decision Atoms based on document type repository.
+        
+        Uses document_type_repository to:
+        1. Identify which Decision Atoms are relevant for this document type
+        2. Map generic extracted names to expected Decision Atom names
+        3. Prioritize atoms that match key_facts_extractor configuration
+        
+        Args:
+            all_atoms: All extracted Decision Atoms from Phase 1
+            document_type: Document type for repository lookup
+            document_title: Document title for repository lookup
+        
+        Returns:
+            Filtered and mapped list of DecisionAtom objects
+        """
+        if not all_atoms:
+            return []
+        
+        # Get document configuration from repository
+        doc_config = get_document_config(document_title=document_title, document_type=document_type)
+        
+        if not doc_config:
+            # No config found - return all atoms (no filtering)
+            logger.debug("No document config found - returning all extracted atoms (no filtering)")
+            return all_atoms
+        
+        # Get key facts extractor to identify priority atoms
+        key_facts = doc_config.key_facts_extractor or {}
+        priority_atom_names = set(key_facts.keys())
+        
+        filtered_atoms = []
+        seen_atom_names = set()
+        
+        # First pass: Add priority atoms (from key_facts_extractor)
+        for atom in all_atoms:
+            atom_name_lower = atom.name.lower()
+            
+            # Check if this atom matches a priority name (exact or fuzzy match)
+            for priority_name in priority_atom_names:
+                priority_lower = priority_name.lower()
+                
+                # Exact match
+                if atom_name_lower == priority_lower:
+                    if atom.name not in seen_atom_names:
+                        filtered_atoms.append(atom)
+                        seen_atom_names.add(atom.name)
+                        logger.debug(f"Priority atom matched: {atom.name} -> {priority_name}")
+                    break
+                
+                # Fuzzy match (e.g., "entry_date" matches "entry_date", "entrydate", etc.)
+                if (priority_lower in atom_name_lower or 
+                    atom_name_lower in priority_lower or
+                    atom_name_lower.replace('_', '') == priority_lower.replace('_', '')):
+                    if priority_name not in seen_atom_names:
+                        # Map to expected name
+                        atom.name = priority_name
+                        filtered_atoms.append(atom)
+                        seen_atom_names.add(priority_name)
+                        logger.debug(f"Fuzzy matched and mapped: {atom.name} -> {priority_name}")
+                    break
+        
+        # Second pass: Add all other atoms (comprehensive - don't filter out)
+        # This ensures we capture everything, not just priority atoms
+        for atom in all_atoms:
+            if atom.name not in seen_atom_names:
+                filtered_atoms.append(atom)
+                seen_atom_names.add(atom.name)
+        
+        # DEDUPLICATION: Handle purchase_price and base_purchase_price
+        # If both exist, prefer base_purchase_price and remove purchase_price
+        base_price_atom = next((a for a in filtered_atoms if a.name == "base_purchase_price"), None)
+        purchase_price_atom = next((a for a in filtered_atoms if a.name == "purchase_price"), None)
+        
+        if base_price_atom and purchase_price_atom:
+            # Both exist - remove purchase_price, keep base_purchase_price
+            filtered_atoms = [a for a in filtered_atoms if a.name != "purchase_price"]
+            logger.info(f"Deduplicated: Removed purchase_price (kept base_purchase_price)")
+        elif purchase_price_atom and not base_price_atom:
+            # Only purchase_price exists - rename it to base_purchase_price
+            purchase_price_atom.name = "base_purchase_price"
+            logger.info(f"Renamed purchase_price to base_purchase_price for consistency")
+        
+        logger.info(f"Filtered {len(all_atoms)} atoms to {len(filtered_atoms)} atoms (kept all, mapped {len(priority_atom_names)} priority names)")
+        return filtered_atoms
 

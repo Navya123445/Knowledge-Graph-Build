@@ -314,9 +314,38 @@ class Neo4jClient:
                 if serialized_properties:
                     rel_props = " {" + ", ".join([f"{k}: ${k}" for k in serialized_properties.keys()]) + "}"
                 
+                # Determine property names for matching based on node types
+                # Document nodes use document_id, Clause nodes use clause_id, DecisionAtom uses atom_id, others use id
+                source_prop = "document_id" if source_label == NodeType.DOCUMENT else (
+                    "clause_id" if source_label == NodeType.CLAUSE else (
+                        "atom_id" if source_label == NodeType.DECISION_ATOM else (
+                            "matter_id" if source_label == NodeType.MATTER else "id"
+                        )
+                    )
+                )
+                target_prop = "document_id" if target_label == NodeType.DOCUMENT else (
+                    "clause_id" if target_label == NodeType.CLAUSE else (
+                        "atom_id" if target_label == NodeType.DECISION_ATOM else (
+                            "matter_id" if target_label == NodeType.MATTER else "id"
+                        )
+                    )
+                )
+                
+                # Try matching with specific property first, fallback to id
+                # For DecisionAtom, also check atom_id property
+                source_where = f"a.{source_prop} = $source_id OR a.id = $source_id"
+                if source_label == NodeType.DECISION_ATOM:
+                    source_where = f"a.{source_prop} = $source_id OR a.id = $source_id OR a.atom_id = $source_id"
+                
+                target_where = f"b.{target_prop} = $target_id OR b.id = $target_id"
+                if target_label == NodeType.DECISION_ATOM:
+                    target_where = f"b.{target_prop} = $target_id OR b.id = $target_id OR b.atom_id = $target_id"
+                
                 query = f"""
-                    MATCH (a:{source_label.value} {{id: $source_id}})
-                    MATCH (b:{target_label.value} {{id: $target_id}})
+                    MATCH (a:{source_label.value})
+                    WHERE {source_where}
+                    MATCH (b:{target_label.value})
+                    WHERE {target_where}
                     CREATE (a)-[r:{edge_type.value}{rel_props}]->(b)
                     RETURN r
                 """
@@ -334,7 +363,7 @@ class Neo4jClient:
                     logger.debug(f"Created {edge_type.value} relationship: {source_id} -> {target_id}")
                     return True
                 else:
-                    logger.warning(f"Failed to create relationship: Nodes not found")
+                    logger.warning(f"Failed to create relationship: Nodes not found (source: {source_label.value} {source_id}, target: {target_label.value} {target_id})")
                     return False
                     
         except Exception as e:

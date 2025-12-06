@@ -125,13 +125,11 @@ If no missing nodes found, return: {{"nodes": []}}"""
         try:
             system_prompt = """You are a legal ontology expert. Analyze documents and identify missing ontology nodes that should exist based on legal patterns. Only create nodes that are explicitly mentioned in the document. Return only valid JSON."""
             
-            # Increase max_tokens significantly for GPT-5/o1 models which use tokens for reasoning
-            # Need at least 10000-15000 tokens: reasoning (6000-9000) + content (4000-6000)
-            # But reduce for faster processing - use 8000 instead of 15000
+            # Call LLM for ontology node creation
             response = self.llm_service.generate_text(
                 prompt=prompt,
                 system_prompt=system_prompt,
-                max_tokens=8000  # Reduced from 15000 to speed up processing
+                max_tokens=8000
             )
             
             new_nodes = self._parse_node_response(response)

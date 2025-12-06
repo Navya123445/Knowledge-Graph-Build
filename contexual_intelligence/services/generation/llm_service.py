@@ -2,7 +2,7 @@
 LLM Service for Context Generation
 
 This module provides a unified interface for multiple LLM providers:
-- OpenAI (GPT-4, GPT-5)
+- OpenAI (GPT-4, GPT-4o-mini)
 - Anthropic (Claude)
 - Cohere (optional)
 
@@ -140,38 +140,45 @@ class LLMService:
                 messages.append({"role": "system", "content": system_prompt})
             messages.append({"role": "user", "content": prompt})
             
-            # GPT-5 uses max_completion_tokens and doesn't support custom temperature
+            # Standard OpenAI API parameters
             kwargs = {
                 "model": self.model,
                 "messages": messages
             }
             
-            # Check if model is GPT-5 or newer (o1 models)
-            if "gpt-5" in self.model.lower() or "o1" in self.model.lower():
-                # GPT-5/o1 models use tokens for reasoning, need more tokens for actual content
-                # Increase max_tokens significantly for reasoning models
-                # Reasoning tokens + content tokens = max_completion_tokens
-                # If max_tokens is 1000, all might be used for reasoning, leaving 0 for content
-                # So we need to increase it significantly
-                # For large prompts (5000+ tokens), GPT-5 can use 6000-9000 tokens for reasoning
-                # So we need at least 15000-20000 total tokens to ensure content is generated
-                if max_tokens >= 10000:
-                    # Already high enough, just use as-is
-                    adjusted_max_tokens = max_tokens
-                else:
-                    # Scale up: 5x for medium requests, 10x for small requests
-                    adjusted_max_tokens = max(max_tokens * 5, 15000)  # At least 5x or 15000, whichever is higher
-                kwargs["max_completion_tokens"] = adjusted_max_tokens
-                logger.info(f"GPT-5/o1 model detected: adjusted max_completion_tokens from {max_tokens} to {adjusted_max_tokens}")
-                # GPT-5 doesn't support custom temperature
+            # GPT-4o-mini and o-series models require max_completion_tokens instead of max_tokens
+            # Check for o-series models: gpt-4o, gpt-4o-mini, o1, o1-preview, etc.
+            model_lower = self.model.lower()
+            is_o_series = (
+                "gpt-4o" in model_lower or 
+                "o1" in model_lower or 
+                (model_lower.startswith("o") and "-" in model_lower)
+            )
+            
+            if is_o_series:
+                kwargs["max_completion_tokens"] = max_tokens
+                logger.info(f"Using max_completion_tokens for o-series model: {self.model}")
             else:
                 kwargs["max_tokens"] = max_tokens
+                logger.debug(f"Using max_tokens for model: {self.model}")
+            
+            # Temperature is supported for most models
+            if LLM_TEMPERATURE is not None:
+                kwargs["temperature"] = LLM_TEMPERATURE
+            elif self.temperature is not None:
                 kwargs["temperature"] = self.temperature
             
-            logger.debug(f"OpenAI API call: model={self.model}, max_tokens={max_tokens}, prompt_length={len(prompt)}")
+            # Debug: Log the actual model name and kwargs being sent
+            logger.info(f"OpenAI API call: model={self.model!r}, model_bytes={[hex(ord(c)) for c in self.model]}, kwargs_model={kwargs.get('model')!r}")
+            logger.debug(f"OpenAI API call: max_tokens={max_tokens}, prompt_length={len(prompt)}")
             
             # Timeout is already set in client initialization (300 seconds)
-            response = self.client.chat.completions.create(**kwargs)
+            try:
+                response = self.client.chat.completions.create(**kwargs)
+            except Exception as e:
+                # Log the exact error and model being used
+                logger.error(f"OpenAI API error with model={self.model!r}: {e}")
+                raise
             
             if not response or not response.choices:
                 logger.error("OpenAI API returned empty response or no choices")

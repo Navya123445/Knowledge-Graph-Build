@@ -1,0 +1,26 @@
+## Indemnification
+
+### 1. Indemnification Obligations of the Sellers
+1.1 The Sellers shall indemnify, defend, and hold harmless [Buyer], its affiliates, and their respective officers, directors, employees, and agents (collectively, the "Indemnified Parties") from and against any and all losses, liabilities, damages, costs, and expenses (including reasonable attorneys' fees) (collectively, "Losses") arising out of or resulting from:
+   - (a) any pre-Closing tax liabilities of the Company; and
+   - (b) any specified identified risks as set forth in this Agreement.
+
+### 2. Limitations on Indemnification
+2.1 The indemnification obligations of the Sellers shall be subject to the following limitations:
+   - (a) The Sellers' aggregate liability for indemnifiable claims shall not exceed [cap_percent]% of the Base Purchase Price, which is EUR 103,650,423.50.
+   - (b) The Sellers shall not be liable for any Losses unless the aggregate amount of such Losses exceeds [basket_amount] (the "Basket Amount"), in which case the Sellers shall be liable for the amount of Losses in excess of the Basket Amount.
+   - (c) The Basket Amount shall be treated as a [basket_type] basket.
+
+2.2 The indemnification obligations of the Sellers shall survive for a period of [survival_general_months] months following the Closing Date, except for claims arising from fraud or willful misconduct, which shall survive indefinitely. Claims for breaches of fundamental warranties shall survive for a period of [survival_fundamental_months] months following the Closing Date.
+
+### 3. Escrow Provisions
+3.1 An amount equal to [escrow_percent]% of the Base Purchase Price shall be held in escrow (the "Escrow Amount") for a period of [escrow_duration] months following the Closing Date to secure the Sellers' indemnification obligations under this Agreement.
+
+3.2 The Escrow Amount shall be released to the Sellers upon the expiration of the escrow period, provided that no claims for indemnification are pending at that time.
+
+### 4. General Provisions
+4.1 Any notice required or permitted to be given under this Agreement shall be in writing and shall be deemed to have been duly given when delivered personally, sent by facsimile or electronic mail, or sent by registered or certified mail, return receipt requested, to the parties at their respective addresses set forth in this Agreement.
+
+4.2 This Agreement shall be governed by and construed in accordance with the laws of Sweden.
+
+4.3 Any disputes arising out of or in connection with this Agreement shall be resolved by arbitration in Stockholm under the SCC Arbitration Institute Rules.

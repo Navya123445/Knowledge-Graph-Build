@@ -104,6 +104,8 @@ class EdgeType(str, Enum):
     DOCUMENT_HAS_CLAUSE = "DOCUMENT_HAS_CLAUSE"  # Document → Clause
     DOCUMENT_HAS_SCHEDULE = "DOCUMENT_HAS_SCHEDULE"  # Document → Schedule
     CLAUSE_HAS_DECISION_ATOM = "CLAUSE_HAS_DECISION_ATOM"  # Clause → DecisionAtom
+    MATTER_HAS_DECISION_ATOM = "MATTER_HAS_DECISION_ATOM"  # Matter → DecisionAtom
+    DOCUMENT_HAS_DECISION_ATOM = "DOCUMENT_HAS_DECISION_ATOM"  # Document → DecisionAtom
     HAS_TERM = "HAS_TERM"  # Clause → Term (from qlaws-graph integration)
     CONTAINS = "CONTAINS"  # Generic containment (Document → Clause, Matter → Document)
     PART_OF = "PART_OF"  # Inverse of CONTAINS
@@ -267,6 +269,7 @@ class MatterNode:
     client_id: Optional[str] = None
     status: str = "active"  # "active", "closed", "pending"
     description: Optional[str] = None
+    created_by: Optional[str] = None  # Track creator
     # Base properties (with defaults)
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     tenant_id: str = "default"
@@ -1047,6 +1050,8 @@ ONTOLOGY_SCHEMA = {
         EdgeType.DOCUMENT_HAS_CLAUSE: ContainsEdge,
         EdgeType.DOCUMENT_HAS_SCHEDULE: ContainsEdge,
         EdgeType.CLAUSE_HAS_DECISION_ATOM: HasDecisionAtomEdge,
+        EdgeType.MATTER_HAS_DECISION_ATOM: ContainsEdge,  # Matter → DecisionAtom
+        EdgeType.DOCUMENT_HAS_DECISION_ATOM: ContainsEdge,  # Document → DecisionAtom
         EdgeType.HAS_TERM: ContainsEdge,  # Clause → Term (from qlaws-graph)
         EdgeType.PART_OF: ContainsEdge,  # Inverse of CONTAINS
         

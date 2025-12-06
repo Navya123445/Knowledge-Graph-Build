@@ -152,11 +152,11 @@ If no obligations, return: {{"obligations": []}}
 CRITICAL: Return ONLY valid JSON. NO markdown. NO explanations. NO code blocks. 
 Start with {{ and end with }}. Use this exact format: {{"obligations": [...]}}"""
         
-        # Increase max_tokens for GPT-5/o1 models which use tokens for reasoning
+        # Call LLM for obligation extraction
         response = self.llm_service.generate_text(
             prompt=prompt,
             system_prompt=system_prompt,
-            max_tokens=3000  # Increased from 1500 to handle GPT-5 reasoning tokens
+            max_tokens=3000
         )
         
         # Parse response

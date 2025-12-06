@@ -59,7 +59,7 @@ POSTGRES_SSL_MODE = os.getenv('POSTGRES_SSL_MODE', 'prefer')
 # LLM Provider Configuration
 # ============================================================================
 LLM_PROVIDER = os.getenv('LLM_PROVIDER', 'openai')  # openai, anthropic, cohere
-LLM_MODEL = os.getenv('LLM_MODEL', 'gpt-4-turbo-preview')
+LLM_MODEL = os.getenv('LLM_MODEL', 'gpt-4o-mini')
 LLM_TEMPERATURE = float(os.getenv('LLM_TEMPERATURE', '0.3'))
 LLM_MAX_TOKENS = int(os.getenv('LLM_MAX_TOKENS', '2000'))
 

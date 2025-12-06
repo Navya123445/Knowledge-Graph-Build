@@ -20,7 +20,6 @@ from services.ingestion.clause_segmentation import ClauseSegmentationService
 from services.ontology.hybrid_graph_builder import HybridGraphBuilder
 from services.ontology.node_promotion_service import NodePromotionService
 from services.ontology.party_relationship_enhancer import PartyRelationshipEnhancer
-from services.ontology.spa_relationship_service import SPARelationshipService
 from services.ontology.obligation_set_creator import ObligationSetCreator
 from services.ontology.ontology_obligation_creator import OntologyObligationCreator
 from config.schemas import Document, Clause, DecisionAtom
@@ -97,8 +96,6 @@ class AutonomousGraphBuilder:
         # Party relationship enhancer for Seller/Buyer relationships
         self.party_enhancer = PartyRelationshipEnhancer(neo4j_client=self.neo4j)
         
-        # NEW: SPA-specific relationship service
-        self.spa_relationship_service = SPARelationshipService(neo4j_client=self.neo4j)
         
         # NEW: Ontology-level obligation creator
         self.ontology_obligation_creator = OntologyObligationCreator(neo4j_client=self.neo4j)
@@ -181,11 +178,15 @@ class AutonomousGraphBuilder:
             # Step 3: Extract clauses (with document type for adaptive extraction)
             logger.info("Extracting clauses from document...")
             document_type = document.metadata.get("classified_type") or document.metadata.get("document_type")
+            # Pass document title for better type detection via repository
             clauses = self.clause_segmentation.extract_clauses(
                 document_content=document.content,
                 document_id=document.id,
                 document_type=document_type
             )
+            # Update clause segmentation with document title for repository-based detection
+            if hasattr(document, 'title') and document.title:
+                self.clause_segmentation.set_document_type(document_type=document_type, document_title=document.title)
             
             logger.info(f"Extracted {len(clauses)} clauses")
             
@@ -296,79 +297,8 @@ class AutonomousGraphBuilder:
                         # Never fail on dynamic extraction - continue
                         logger.warning(f"Error extracting dynamic nodes from clause {clause.id}, continuing: {e}")
                     
-                    # Extract Decision Atoms from clause (with document type for adaptive extraction)
-                    # Note: This may return 0 atoms - that's normal and expected
-                    logger.debug(f"Extracting Decision Atoms from clause: {clause.id}")
-                    try:
-                        document_type = document.metadata.get("classified_type") or document.metadata.get("document_type")
-                        decision_atoms = self.decision_atom_extractor.extract_from_clause(
-                            clause=clause,
-                            document_id=document.id,
-                            matter_id=matter_id,
-                            document_type=document_type
-                        )
-                    except Exception as e:
-                        # Never fail on Decision Atom extraction - continue building graph
-                        logger.warning(f"Error extracting Decision Atoms from clause {clause.id}, continuing: {e}")
-                        decision_atoms = []
-                    
-                    # Basic policy compliance checking (placeholder - just log for now)
-                    # TODO: Implement full policy engine in Day 8
-                    if decision_atoms:
-                        self._check_policy_compliance(decision_atoms, matter_id)
-                    
-                    # Create DecisionAtom nodes (if any were extracted)
-                    # It's perfectly normal for a clause to have 0 Decision Atoms
-                    for atom in decision_atoms:
-                        try:
-                            # Check for duplicate DecisionAtom before creating
-                            existing_atom = self._check_duplicate_decision_atom(atom.atom_id)
-                            if existing_atom:
-                                logger.debug(f"DecisionAtom {atom.atom_id} already exists, skipping creation")
-                                all_decision_atoms.append(atom)
-                                continue
-                            
-                            atom_node_id = self._create_decision_atom_node(
-                                atom=atom,
-                                document_id=document.id,
-                                matter_id=matter_id
-                            )
-                            
-                            if atom_node_id:
-                                all_decision_atoms.append(atom)
-                                summary["nodes_created"] += 1
-                                summary["decision_atoms_created"] += 1
-                                
-                                # NEW: Add decision atom to extracted nodes collection
-                                all_extracted_nodes.append({
-                                    "node_type": "DecisionAtom",
-                                    "name": atom.name,
-                                    "id": atom.atom_id,
-                                    "atom_id": atom.atom_id,
-                                    "value": atom.value,
-                                    "properties": {
-                                        "value": atom.value,
-                                        "value_type": atom.value_type,
-                                        "confidence_score": atom.confidence_score
-                                    }
-                                })
-                                
-                                # Create CLAUSE_HAS_DECISION_ATOM edge
-                                self.neo4j.create_relationship(
-                                    source_id=clause.id,
-                                    target_id=atom.atom_id,
-                                    edge_type=EdgeType.CLAUSE_HAS_DECISION_ATOM,
-                                    source_label=NodeType.CLAUSE,
-                                    target_label=NodeType.DECISION_ATOM,
-                                    properties={
-                                        "extraction_confidence": atom.confidence_score
-                                    }
-                                )
-                                summary["edges_created"] += 1
-                        except Exception as e:
-                            # Never fail on individual atom creation - continue
-                            logger.warning(f"Error creating DecisionAtom node for {atom.atom_id}, continuing: {e}")
-                            continue
+                    # Decision Atoms will be extracted in Step 5 using two-phase approach
+                    # (comprehensive extraction, then template-based filtering)
                     
                     # NEW: Extract Obligations from clause
                     logger.debug(f"Extracting Obligations from clause: {clause.id}")
@@ -447,6 +377,133 @@ class AutonomousGraphBuilder:
                                 logger.debug(f"Created LegalConcept: {concept.get('name')}")
                     except Exception as e:
                         logger.warning(f"Error extracting legal concepts from clause {clause.id}, continuing: {e}")
+            
+            # Step 5: TWO-PHASE Decision Atom Extraction (comprehensive extraction, then filtering)
+            logger.info("Starting TWO-PHASE Decision Atom extraction (comprehensive extraction, then template-based filtering)")
+            all_decision_atoms = []
+            
+            try:
+                document_type = document.metadata.get("classified_type") or document.metadata.get("document_type")
+                document_title = document.title if hasattr(document, 'title') else None
+                
+                # Use extract_from_document which implements two-phase approach:
+                # Phase 1: Comprehensive extraction (extract everything)
+                # Phase 2: Template-based filtering (filter/map based on document type repository)
+                decision_atoms = self.decision_atom_extractor.extract_from_document(
+                    document_content=document.content,
+                    clauses=clauses,
+                    document_id=document.id,
+                    matter_id=matter_id,
+                    document_type=document_type,
+                    document_title=document_title
+                )
+                
+                # Basic policy compliance checking (placeholder - just log for now)
+                # TODO: Implement full policy engine in Day 8
+                if decision_atoms:
+                    self._check_policy_compliance(decision_atoms, matter_id)
+                
+                # Create DecisionAtom nodes (if any were extracted)
+                # It's perfectly normal for a document to have 0 Decision Atoms
+                for atom in decision_atoms:
+                    try:
+                        # Check for duplicate DecisionAtom before creating
+                        existing_atom = self._check_duplicate_decision_atom(atom.atom_id)
+                        if existing_atom:
+                            logger.debug(f"DecisionAtom {atom.atom_id} already exists, skipping creation")
+                            all_decision_atoms.append(atom)
+                            continue
+                        
+                        atom_node_id = self._create_decision_atom_node(
+                            atom=atom,
+                            document_id=document.id,
+                            matter_id=matter_id
+                        )
+                        
+                        if not atom_node_id:
+                            logger.warning(f"Failed to create DecisionAtom node: {atom.atom_id} ({atom.name} = {atom.value}). Skipping relationship creation.")
+                            continue
+                        
+                        all_decision_atoms.append(atom)
+                        summary["nodes_created"] += 1
+                        summary["decision_atoms_created"] += 1
+                        
+                        # NEW: Add decision atom to extracted nodes collection
+                        all_extracted_nodes.append({
+                            "node_type": "DecisionAtom",
+                            "name": atom.name,
+                            "id": atom.atom_id,
+                            "atom_id": atom.atom_id,
+                            "value": atom.value,
+                            "value_type": atom.value_type,
+                            "clause_id": atom.clause_id,
+                            "properties": {
+                                "name": atom.name,
+                                "value": atom.value,
+                                "value_type": atom.value_type
+                            }
+                        })
+                        
+                        # Create CLAUSE_HAS_DECISION_ATOM edge (only if clause_id exists and is valid)
+                        # Skip if clause_id is "document_level" or None (document-level atoms)
+                        if atom.clause_id and atom.clause_id != "document_level":
+                            # Verify clause exists before creating relationship
+                            try:
+                                success = self.neo4j.create_relationship(
+                                    source_id=atom.clause_id,
+                                    target_id=atom.atom_id,
+                                    edge_type=EdgeType.CLAUSE_HAS_DECISION_ATOM,
+                                    source_label=NodeType.CLAUSE,
+                                    target_label=NodeType.DECISION_ATOM
+                                )
+                                if success:
+                                    summary["edges_created"] += 1
+                                else:
+                                    logger.debug(f"Could not create clause relationship for atom {atom.atom_id} (clause {atom.clause_id} may not exist)")
+                            except Exception as e:
+                                logger.debug(f"Could not create clause relationship for atom {atom.atom_id} (clause {atom.clause_id} may not exist): {e}")
+                        
+                        # Create MATTER_HAS_DECISION_ATOM edge
+                        if matter_id:
+                            try:
+                                success = self.neo4j.create_relationship(
+                                    source_id=matter_id,
+                                    target_id=atom.atom_id,
+                                    edge_type=EdgeType.MATTER_HAS_DECISION_ATOM,
+                                    source_label=NodeType.MATTER,
+                                    target_label=NodeType.DECISION_ATOM
+                                )
+                                if success:
+                                    summary["edges_created"] += 1
+                                else:
+                                    logger.warning(f"Could not create matter relationship for atom {atom.atom_id} - nodes may not exist")
+                            except Exception as e:
+                                logger.warning(f"Could not create matter relationship for atom {atom.atom_id}: {e}")
+                        
+                        # Create DOCUMENT_HAS_DECISION_ATOM edge
+                        try:
+                            success = self.neo4j.create_relationship(
+                                source_id=document.id,
+                                target_id=atom.atom_id,
+                                edge_type=EdgeType.DOCUMENT_HAS_DECISION_ATOM,
+                                source_label=NodeType.DOCUMENT,
+                                target_label=NodeType.DECISION_ATOM
+                            )
+                            if success:
+                                summary["edges_created"] += 1
+                            else:
+                                logger.warning(f"Could not create document relationship for atom {atom.atom_id} - nodes may not exist")
+                        except Exception as e:
+                            logger.warning(f"Could not create document relationship for atom {atom.atom_id}: {e}")
+                    except Exception as e:
+                        # Never fail on DecisionAtom node creation - continue
+                        logger.warning(f"Error creating DecisionAtom node for {atom.atom_id}, continuing: {e}")
+                        continue
+                        
+            except Exception as e:
+                # Never fail on Decision Atom extraction - continue building graph
+                logger.warning(f"Error extracting Decision Atoms from document, continuing: {e}")
+                decision_atoms = []
             
             # Log summary - note that 0 Decision Atoms is normal and expected for some documents
             logger.info(f"Basic graph building complete: {summary['nodes_created']} nodes, {summary['edges_created']} edges")
@@ -578,22 +635,9 @@ class AutonomousGraphBuilder:
             except Exception as e:
                 logger.warning(f"Party relationship enhancement failed (continuing): {e}")
             
-            # NEW: Stage 4.8 - SPA Relationship Creation (obligatedTo, backedBy, survivesUntil)
-            try:
-                if summary.get('obligations_created', 0) > 0 or summary.get('legal_concepts_created', 0) > 0:
-                    logger.info("Starting SPA relationship creation...")
-                    spa_rels_summary = self.spa_relationship_service.create_spa_relationships(document.id)
-                    
-                    summary["spa_relationships_created"] = spa_rels_summary.get("total", 0)
-                    summary["obligated_to_created"] = spa_rels_summary.get("obligated_to", 0)
-                    summary["backed_by_created"] = spa_rels_summary.get("backed_by", 0)
-                    summary["survives_until_created"] = spa_rels_summary.get("survives_until", 0)
-                    
-                    logger.info(f"SPA relationships complete: {summary['spa_relationships_created']} relationships " +
-                              f"(obligatedTo: {summary['obligated_to_created']}, backedBy: {summary['backed_by_created']}, " +
-                              f"survivesUntil: {summary['survives_until_created']})")
-            except Exception as e:
-                logger.warning(f"SPA relationship creation failed (continuing): {e}")
+            # Note: Relationship creation is handled dynamically by SemanticRelationshipInferencer
+            # in the hybrid enhancement stage, which is document-type agnostic and works for
+            # all document types (M&A, Venture Capital, Commercial, Employment, etc.)
             
             # NEW: Stage 4.85 - Ontology-Level Obligation Creation (PaymentObligation, TransferObligation)
             try:
@@ -678,6 +722,10 @@ class AutonomousGraphBuilder:
             Node ID if successful, None otherwise
         """
         try:
+            # Serialize metadata as JSON string for Neo4j storage
+            import json
+            metadata_str = json.dumps(atom.metadata) if isinstance(atom.metadata, dict) else str(atom.metadata)
+            
             atom_props = {
                 "id": atom.atom_id,
                 "atom_id": atom.atom_id,
@@ -688,17 +736,20 @@ class AutonomousGraphBuilder:
                 "source_ref": atom.source_ref,
                 "confidence_score": atom.confidence_score,
                 "matter_id": matter_id,
+                "document_id": document_id,  # Add document_id for direct querying
                 "clause_id": atom.clause_id,
                 "tenant_id": atom.tenant_id,
                 "created_at": atom.created_at.isoformat() if hasattr(atom.created_at, 'isoformat') else str(atom.created_at),
                 "updated_at": atom.updated_at.isoformat() if hasattr(atom.updated_at, 'isoformat') else str(atom.updated_at),
-                "metadata": atom.metadata
+                "metadata": metadata_str  # Store as JSON string
             }
             
             node_id = self.neo4j.create_node(NodeType.DECISION_ATOM, atom_props)
             
             if node_id:
-                logger.debug(f"Created DecisionAtom node: {atom.name} = {atom.value}")
+                logger.debug(f"Created DecisionAtom node: {atom.atom_id} ({atom.name} = {atom.value})")
+            else:
+                logger.warning(f"Failed to create DecisionAtom node: {atom.atom_id} ({atom.name} = {atom.value})")
             
             return node_id
             

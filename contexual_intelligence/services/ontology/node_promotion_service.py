@@ -254,16 +254,40 @@ class NodePromotionService:
     
     def _extract_critical_parties(self, document_id: str) -> int:
         """
-        Explicitly extract CRITICAL SPA parties: Seller, Buyer, Seller's Guarantor, Buyer's Guarantor.
-        These are fundamental to SPAs and must be extracted.
+        Extract critical parties based on document type.
+        For M&A/SPA documents: Seller, Buyer, Guarantors.
+        For other documents: Skip hardcoded extraction (let LLM handle it).
         """
-        logger.info("Extracting critical SPA parties explicitly...")
+        # Check document type first
+        doc_query = """
+        MATCH (d:Document)
+        WHERE d.document_id = $document_id OR d.id = $document_id
+        RETURN d.document_type as doc_type, d.title as title
+        LIMIT 1
+        """
+        doc_result = self.neo4j.query(doc_query, {"document_id": document_id})
+        
+        if not doc_result:
+            logger.debug(f"Document {document_id} not found, skipping critical party extraction")
+            return 0
+        
+        doc_type = (doc_result[0].get("doc_type") or "").lower()
+        doc_title = (doc_result[0].get("title") or "").lower()
+        
+        # Only extract SPA-specific parties for M&A/SPA/LOI documents
+        is_spa_doc = any(term in doc_type or term in doc_title for term in ["spa", "loi", "m&a", "merger", "acquisition", "purchase agreement"])
+        
+        if not is_spa_doc:
+            logger.debug(f"Document type '{doc_type}' is not M&A/SPA - skipping SPA-specific party extraction")
+            return 0
+        
+        logger.info("Extracting critical M&A/SPA parties explicitly...")
         
         created_count = 0
         import uuid
         from datetime import datetime
         
-        # CRITICAL PARTIES from ground truth
+        # CRITICAL PARTIES for M&A/SPA documents only
         critical_parties = [
             {
                 "name": "Seller",
@@ -485,10 +509,34 @@ class NodePromotionService:
     
     def _extract_critical_economic_terms(self, document_id: str) -> int:
         """
-        Extract critical SPA economic terms explicitly.
-        These include: Working Capital, Net Debt, Purchase Price, etc.
+        Extract critical economic terms based on document type.
+        For M&A/SPA documents: Working Capital, Net Debt, Purchase Price, etc.
+        For other documents: Skip hardcoded extraction (let LLM handle it).
         """
-        logger.info("Extracting critical SPA economic terms...")
+        # Check document type first
+        doc_query = """
+        MATCH (d:Document)
+        WHERE d.document_id = $document_id OR d.id = $document_id
+        RETURN d.document_type as doc_type, d.title as title
+        LIMIT 1
+        """
+        doc_result = self.neo4j.query(doc_query, {"document_id": document_id})
+        
+        if not doc_result:
+            logger.debug(f"Document {document_id} not found, skipping critical economic term extraction")
+            return 0
+        
+        doc_type = (doc_result[0].get("doc_type") or "").lower()
+        doc_title = (doc_result[0].get("title") or "").lower()
+        
+        # Only extract SPA-specific terms for M&A/SPA/LOI documents
+        is_spa_doc = any(term in doc_type or term in doc_title for term in ["spa", "loi", "m&a", "merger", "acquisition", "purchase agreement"])
+        
+        if not is_spa_doc:
+            logger.debug(f"Document type '{doc_type}' is not M&A/SPA - skipping SPA-specific economic term extraction")
+            return 0
+        
+        logger.info("Extracting critical M&A/SPA economic terms...")
         
         created_count = 0
         import uuid
@@ -570,10 +618,34 @@ class NodePromotionService:
     
     def _extract_critical_timing_events(self, document_id: str) -> int:
         """
-        Extract critical SPA timing and event concepts explicitly.
-        These include: Effective Time, Business Day, Closing, etc.
+        Extract critical timing/event concepts based on document type.
+        For M&A/SPA documents: Effective Time, Business Day, Closing, etc.
+        For other documents: Skip hardcoded extraction (let LLM handle it).
         """
-        logger.info("Extracting critical SPA timing/event concepts...")
+        # Check document type first
+        doc_query = """
+        MATCH (d:Document)
+        WHERE d.document_id = $document_id OR d.id = $document_id
+        RETURN d.document_type as doc_type, d.title as title
+        LIMIT 1
+        """
+        doc_result = self.neo4j.query(doc_query, {"document_id": document_id})
+        
+        if not doc_result:
+            logger.debug(f"Document {document_id} not found, skipping critical timing/event extraction")
+            return 0
+        
+        doc_type = (doc_result[0].get("doc_type") or "").lower()
+        doc_title = (doc_result[0].get("title") or "").lower()
+        
+        # Only extract SPA-specific timing for M&A/SPA/LOI documents
+        is_spa_doc = any(term in doc_type or term in doc_title for term in ["spa", "loi", "m&a", "merger", "acquisition", "purchase agreement"])
+        
+        if not is_spa_doc:
+            logger.debug(f"Document type '{doc_type}' is not M&A/SPA - skipping SPA-specific timing/event extraction")
+            return 0
+        
+        logger.info("Extracting critical M&A/SPA timing/event concepts...")
         
         created_count = 0
         import uuid

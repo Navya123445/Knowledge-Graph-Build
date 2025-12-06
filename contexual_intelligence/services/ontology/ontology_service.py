@@ -53,15 +53,19 @@ class OntologyService:
         logger.info(f"Getting Deal Facts for matter: {matter_id} (tenant: {tenant_id})")
         
         try:
-            # Query: Get all DecisionAtom nodes connected to this matter
-            # Path: Matter -> Document -> Clause -> DecisionAtom
+            # Query: Get all DecisionAtom nodes for this matter
+            # Try multiple paths: via relationships OR via matter_id property
+            # Include direct relationships: MATTER_HAS_DECISION_ATOM and DOCUMENT_HAS_DECISION_ATOM
             if tenant_id:
-                # Enforce tenant isolation
+                # Enforce tenant isolation - try relationship path first, then fallback to property match
                 query = """
                 MATCH (m:Matter {matter_id: $matter_id, tenant_id: $tenant_id})
-                MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)
-                MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
-                MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(a:DecisionAtom)
+                OPTIONAL MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)-[:CLAUSE_HAS_DECISION_ATOM]->(a1:DecisionAtom)
+                OPTIONAL MATCH (m)-[:MATTER_HAS_DECISION_ATOM]->(a2:DecisionAtom)
+                OPTIONAL MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d2:Document)-[:DOCUMENT_HAS_DECISION_ATOM]->(a3:DecisionAtom)
+                OPTIONAL MATCH (a4:DecisionAtom {matter_id: $matter_id, tenant_id: $tenant_id})
+                WITH DISTINCT COALESCE(a1, a2, a3, a4) as a
+                WHERE a IS NOT NULL
                 RETURN a
                 ORDER BY a.name, a.created_at
                 """
@@ -69,9 +73,12 @@ class OntologyService:
             else:
                 query = """
                 MATCH (m:Matter {matter_id: $matter_id})
-                MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)
-                MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
-                MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(a:DecisionAtom)
+                OPTIONAL MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)-[:CLAUSE_HAS_DECISION_ATOM]->(a1:DecisionAtom)
+                OPTIONAL MATCH (m)-[:MATTER_HAS_DECISION_ATOM]->(a2:DecisionAtom)
+                OPTIONAL MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d2:Document)-[:DOCUMENT_HAS_DECISION_ATOM]->(a3:DecisionAtom)
+                OPTIONAL MATCH (a4:DecisionAtom {matter_id: $matter_id})
+                WITH DISTINCT COALESCE(a1, a2, a3, a4) as a
+                WHERE a IS NOT NULL
                 RETURN a
                 ORDER BY a.name, a.created_at
                 """
@@ -80,13 +87,58 @@ class OntologyService:
             results = self.neo4j.query(query, params)
             
             decision_atoms = []
+            seen_atom_ids = set()
             for record in results:
                 atom_data = record.get("a", {})
                 if atom_data:
                     # Convert Neo4j node to DecisionAtom Pydantic model
-                    decision_atom = self._node_to_decision_atom(atom_data)
-                    if decision_atom:
-                        decision_atoms.append(decision_atom)
+                    atom_id = atom_data.get("atom_id") or atom_data.get("id")
+                    if atom_id and atom_id not in seen_atom_ids:
+                        decision_atom = self._node_to_decision_atom(atom_data)
+                        if decision_atom:
+                            decision_atoms.append(decision_atom)
+                            seen_atom_ids.add(atom_id)
+            
+            # Fallback: If fewer Decision Atoms found than expected, try additional queries
+            # This helps catch atoms that might not have proper relationships
+            if len(decision_atoms) == 0 or len(decision_atoms) < len(results) * 0.5:  # If we found less than 50% of expected
+                logger.debug(f"Found {len(decision_atoms)} Decision Atoms via relationships, trying direct property match to find missing atoms...")
+                fallback_query = """
+                MATCH (a:DecisionAtom {matter_id: $matter_id})
+                RETURN a
+                ORDER BY a.name, a.created_at
+                """
+                fallback_params = {"matter_id": matter_id}
+                if tenant_id:
+                    fallback_query = """
+                    MATCH (a:DecisionAtom {matter_id: $matter_id, tenant_id: $tenant_id})
+                    RETURN a
+                    ORDER BY a.name, a.created_at
+                    """
+                    fallback_params = {"matter_id": matter_id, "tenant_id": tenant_id}
+                
+                fallback_results = self.neo4j.query(fallback_query, fallback_params)
+                for record in fallback_results:
+                    atom_data = record.get("a", {})
+                    if atom_data:
+                        atom_id = atom_data.get("atom_id") or atom_data.get("id")
+                        if atom_id and atom_id not in seen_atom_ids:
+                            decision_atom = self._node_to_decision_atom(atom_data)
+                            if decision_atom:
+                                decision_atoms.append(decision_atom)
+                                seen_atom_ids.add(atom_id)
+                                logger.debug(f"Found missing DecisionAtom via fallback query: {atom_id} ({atom_data.get('name')})")
+                
+                fallback_results = self.neo4j.query(fallback_query, fallback_params)
+                for record in fallback_results:
+                    atom_data = record.get("a", {})
+                    if atom_data:
+                        atom_id = atom_data.get("atom_id") or atom_data.get("id")
+                        if atom_id and atom_id not in seen_atom_ids:
+                            decision_atom = self._node_to_decision_atom(atom_data)
+                            if decision_atom:
+                                decision_atoms.append(decision_atom)
+                                seen_atom_ids.add(atom_id)
             
             logger.info(f"Found {len(decision_atoms)} Decision Atoms for matter {matter_id}")
             return decision_atoms
@@ -94,6 +146,31 @@ class OntologyService:
         except Exception as e:
             logger.error(f"Error getting Deal Facts for matter {matter_id}: {e}", exc_info=True)
             return []
+    
+    def get_document_info(self, document_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Get document information including title and type.
+        
+        Args:
+            document_id: Document identifier
+        
+        Returns:
+            Dictionary with document info or None if not found
+        """
+        try:
+            query = """
+            MATCH (d:Document {document_id: $document_id})
+            RETURN d.title as title, d.document_type as document_type, 
+                   d.id as id, d.matter_id as matter_id
+            LIMIT 1
+            """
+            results = self.neo4j.query(query, {"document_id": document_id})
+            if results:
+                return dict(results[0])
+            return None
+        except Exception as e:
+            logger.error(f"Error getting document info: {e}", exc_info=True)
+            return None
     
     def get_document_terms(self, document_id: str) -> List[DecisionAtom]:
         """
@@ -109,10 +186,13 @@ class OntologyService:
         
         try:
             # Query: Get all DecisionAtom nodes connected to this document
+            # Include both clause-based and direct document relationships
             query = """
             MATCH (d:Document {document_id: $document_id})
-            MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
-            MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(a:DecisionAtom)
+            OPTIONAL MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)-[:CLAUSE_HAS_DECISION_ATOM]->(a1:DecisionAtom)
+            OPTIONAL MATCH (d)-[:DOCUMENT_HAS_DECISION_ATOM]->(a2:DecisionAtom)
+            WITH DISTINCT COALESCE(a1, a2) as a
+            WHERE a IS NOT NULL
             RETURN a
             ORDER BY a.name, a.created_at
             """
@@ -464,8 +544,14 @@ class OntologyService:
             # Convert value to appropriate type
             if value_type == "float":
                 if isinstance(value, str):
-                    # Enhanced: Extract monetary value from string
-                    value = self._extract_monetary_value(value)
+                    # Try direct conversion first (for plain number strings like "103650423.5")
+                    try:
+                        # Remove commas and try direct float conversion
+                        clean_value = value.replace(',', '').strip()
+                        value = float(clean_value)
+                    except (ValueError, AttributeError):
+                        # If direct conversion fails, try enhanced monetary extraction
+                        value = self._extract_monetary_value(value)
                 else:
                     value = float(value) if value else None
             elif value_type == "int":
@@ -494,6 +580,18 @@ class OntologyService:
             elif not updated_at:
                 updated_at = datetime.now()
             
+            # Parse metadata - handle both dict and JSON string
+            metadata = node_data.get("metadata", {})
+            if isinstance(metadata, str):
+                try:
+                    import json
+                    metadata = json.loads(metadata)
+                except (json.JSONDecodeError, TypeError):
+                    logger.warning(f"Failed to parse metadata as JSON, using empty dict: {metadata[:100] if len(str(metadata)) > 100 else metadata}")
+                    metadata = {}
+            elif not isinstance(metadata, dict):
+                metadata = {}
+            
             decision_atom = DecisionAtom(
                 atom_id=node_data.get("atom_id") or node_data.get("id"),
                 name=node_data.get("name"),
@@ -507,7 +605,7 @@ class OntologyService:
                 tenant_id=node_data.get("tenant_id", "default"),
                 created_at=created_at,
                 updated_at=updated_at,
-                metadata=node_data.get("metadata", {})
+                metadata=metadata
             )
             
             return decision_atom

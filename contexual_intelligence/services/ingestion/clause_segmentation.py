@@ -8,6 +8,7 @@ Document-type agnostic - adapts to different document types (M&A, Venture Capita
 import re
 from typing import List, Dict, Any, Optional, Tuple
 from config.schemas import Clause
+from config.document_type_repository import get_document_config, DocumentCategory
 import logging
 import uuid
 
@@ -152,30 +153,52 @@ class ClauseSegmentationService:
             for clause_type, patterns in self.CLAUSE_PATTERNS.items()
         }
     
-    def set_document_type(self, document_type: Optional[str] = None):
+    def set_document_type(self, document_type: Optional[str] = None, document_title: Optional[str] = None):
         """
-        Adapt clause patterns based on document type.
+        Adapt clause patterns based on document type using repository.
         
         Args:
             document_type: Document type (LOI, SPA, Term Sheet, etc.)
+            document_title: Optional document title for better detection
         """
         # Reset to universal patterns
         self.CLAUSE_PATTERNS = self.UNIVERSAL_PATTERNS.copy()
         
-        if not document_type:
-            return
+        # Use document type repository to detect category
+        doc_config = get_document_config(document_title=document_title, document_type=document_type)
         
-        doc_type_lower = document_type.lower()
-        
-        # Add M&A patterns
-        if "loi" in doc_type_lower or "spa" in doc_type_lower or "purchase agreement" in doc_type_lower or "m&a" in doc_type_lower:
-            self.CLAUSE_PATTERNS.update(self.MNA_PATTERNS)
-            logger.info("Using M&A-specific clause patterns")
-        
-        # Add Venture Capital patterns
-        elif "term sheet" in doc_type_lower or "venture" in doc_type_lower or "seed" in doc_type_lower or "series" in doc_type_lower:
-            self.CLAUSE_PATTERNS.update(self.VC_PATTERNS)
-            logger.info("Using Venture Capital-specific clause patterns")
+        if doc_config:
+            category = doc_config.category
+            logger.info(f"Detected document category: {category.value} for '{document_title or document_type}'")
+            
+            if category == DocumentCategory.VENTURE_CAPITAL:
+                self.CLAUSE_PATTERNS.update(self.VC_PATTERNS)
+                logger.info("Using Venture Capital-specific clause patterns")
+            elif category == DocumentCategory.MA:
+                self.CLAUSE_PATTERNS.update(self.MNA_PATTERNS)
+                logger.info("Using M&A-specific clause patterns")
+            elif category == DocumentCategory.IMMIGRATION:
+                # Immigration documents may have different clause patterns
+                logger.info("Using universal clause patterns for Immigration documents")
+            else:
+                logger.info(f"Using universal clause patterns for category: {category.value}")
+        else:
+            # Fallback to old logic if repository doesn't have a match
+            if not document_type:
+                self._compile_patterns()
+                return
+            
+            doc_type_lower = document_type.lower()
+            
+            # Add M&A patterns
+            if "loi" in doc_type_lower or "spa" in doc_type_lower or "purchase agreement" in doc_type_lower or "m&a" in doc_type_lower:
+                self.CLAUSE_PATTERNS.update(self.MNA_PATTERNS)
+                logger.info("Using M&A-specific clause patterns (fallback)")
+            
+            # Add Venture Capital patterns
+            elif "term sheet" in doc_type_lower or "venture" in doc_type_lower or "seed" in doc_type_lower or "series" in doc_type_lower:
+                self.CLAUSE_PATTERNS.update(self.VC_PATTERNS)
+                logger.info("Using Venture Capital-specific clause patterns (fallback)")
         
         # Recompile patterns
         self._compile_patterns()
@@ -204,8 +227,9 @@ class ClauseSegmentationService:
         """
         logger.info(f"Extracting clauses from document: {document_id} (type: {document_type or 'unknown'})")
         
-        # Adapt patterns to document type
-        self.set_document_type(document_type)
+        # Adapt patterns to document type (using repository)
+        # Note: document_title not available here, but document_type should be sufficient
+        self.set_document_type(document_type=document_type)
         
         # Split document into potential clause sections
         sections = self._split_into_sections(document_content)

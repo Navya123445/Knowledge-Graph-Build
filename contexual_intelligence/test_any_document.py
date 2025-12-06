@@ -316,7 +316,7 @@ def test_document_pipeline(
                 "content_length": len(document.content),
                 "pages": document.metadata.get("pages", 0)
             }
-            results["timings"]["ingestion"] = timer.duration
+            results["timings"]["ingestion"] = timer.duration or 0
         
         # Stage 2: Graph Building (Decision Atom Extraction)
         with PipelineTimer("STAGE 2: Graph Building & Decision Atom Extraction", logger, monitor) as timer:
@@ -374,7 +374,7 @@ def test_document_pipeline(
                     for a in decision_atoms
                 ]
             }
-            results["timings"]["graph_building"] = timer.duration
+            results["timings"]["graph_building"] = timer.duration or 0
         
         # Stage 3: Draft Generation (if Decision Atoms found)
         with PipelineTimer("STAGE 3: Draft Generation", logger, monitor) as timer:
@@ -388,7 +388,7 @@ def test_document_pipeline(
                     "status": "skipped",
                     "reason": "No Decision Atoms found"
                 }
-                results["timings"]["draft_generation"] = timer.duration
+                results["timings"]["draft_generation"] = timer.duration or 0
             else:
                 with timer.substep_timer("Initialize DraftGenerator"):
                     draft_generator = DraftGenerator()
@@ -414,7 +414,7 @@ def test_document_pipeline(
                     with timer.substep_timer("LLM generation", track_memory=True):
                         llm_start = time.time()
                         logger.debug(f"      Calling LLM API...")
-                        draft_result = draft_generator.generate_indemnity_draft(
+                        draft_result = draft_generator.generate_draft(
                             matter_id=matter_id,
                             source_document_id=document.id,
                             tenant_id=tenant_id,
@@ -463,7 +463,7 @@ def test_document_pipeline(
                     "metadata": draft_result['metadata']
                 }
                 results["draft_result"] = draft_result
-                results["timings"]["draft_generation"] = timer.duration
+                results["timings"]["draft_generation"] = timer.duration or 0
         
         # Summary
         pipeline_end_time = time.time()

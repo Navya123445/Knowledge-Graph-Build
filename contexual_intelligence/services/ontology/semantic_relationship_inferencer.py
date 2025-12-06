@@ -184,11 +184,11 @@ If no relationships found, return: {{"relationships": []}}"""
         try:
             system_prompt = """You are a legal ontology expert. Analyze legal documents and infer semantic relationships between entities. Return only valid JSON."""
             
-            # Increase max_tokens for GPT-5/o1 models which use tokens for reasoning
+            # Call LLM for relationship inference
             response = self.llm_service.generate_text(
                 prompt=prompt,
                 system_prompt=system_prompt,
-                max_tokens=10000  # Increased from 2000 to handle GPT-5 reasoning tokens
+                max_tokens=10000
             )
             
             relationships = self._parse_relationship_response(response, "obligation")
@@ -248,11 +248,11 @@ Return ONLY valid JSON with relationships array."""
         try:
             system_prompt = """You are a legal ontology expert specializing in temporal relationships. Return only valid JSON."""
             
-            # Increase max_tokens for GPT-5/o1 models which use tokens for reasoning
+            # Call LLM for relationship inference
             response = self.llm_service.generate_text(
                 prompt=prompt,
                 system_prompt=system_prompt,
-                max_tokens=10000  # Increased from 2000 to handle GPT-5 reasoning tokens
+                max_tokens=10000
             )
             
             relationships = self._parse_relationship_response(response, "temporal")
@@ -453,7 +453,7 @@ Return ONLY valid JSON with relationships array."""
         """Get all nodes for a document from Neo4j"""
         query = """
         MATCH (n)
-        WHERE n.document_id = $document_id OR n.doc_id = $document_id
+        WHERE n.document_id = $document_id
         RETURN n, labels(n) as node_types
         """
         results = self.neo4j.query(query, {"document_id": document_id})
