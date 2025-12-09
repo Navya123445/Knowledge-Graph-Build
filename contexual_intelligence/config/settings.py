@@ -45,9 +45,9 @@ NEO4J_DATABASE = os.getenv('NEO4J_DATABASE', 'neo4j')
 NEO4J_MAX_CONNECTION_POOL_SIZE = int(os.getenv('NEO4J_MAX_CONNECTION_POOL_SIZE', '50'))
 
 # ============================================================================
-# Postgres Configuration (Shared with qlaws-multi-tenant)
+# Postgres Configuration (Shared with qlaws-multi-tenant_v2)
 # ============================================================================
-# These should match qlaws-multi-tenant DATABASE_* variables
+# These should match qlaws-multi-tenant_v2 DATABASE_* variables
 POSTGRES_HOST = os.getenv('DATABASE_HOST', os.getenv('POSTGRES_HOST', 'localhost'))
 POSTGRES_PORT = int(os.getenv('DATABASE_PORT', os.getenv('POSTGRES_PORT', '5432')))
 POSTGRES_DB = os.getenv('DATABASE_NAME', os.getenv('POSTGRES_DB', 'qlaws'))
@@ -127,13 +127,13 @@ NETDOCS_ENABLED = os.getenv('NETDOCS_ENABLED', 'false').lower() == 'true'
 # ============================================================================
 # QLaws Multi-Tenant Integration Configuration
 # ============================================================================
-# JWT / Auth (must match qlaws-multi-tenant JWT_SECRET_KEY)
+# JWT / Auth (must match qlaws-multi-tenant_v2 JWT_SECRET_KEY)
 JWT_SECRET_KEY = os.getenv('JWT_SECRET_KEY', 'CHANGE_ME_SUPER_SECRET')
 JWT_ALGORITHM = os.getenv('JWT_ALGORITHM', 'HS256')
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv('ACCESS_TOKEN_EXPIRE_MINUTES', '15'))
 REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv('REFRESH_TOKEN_EXPIRE_DAYS', '30'))
 
-# Redis / Cache (shared with qlaws-multi-tenant)
+# Redis / Cache (shared with qlaws-multi-tenant_v2)
 REDIS_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
 
 # QLaws Multi-Tenant API URL (if running as separate service)
@@ -152,6 +152,12 @@ DEBUG = os.getenv('DEBUG', os.getenv('ENVIRONMENT', 'development') == 'developme
 BATCH_SIZE = int(os.getenv('BATCH_SIZE', '100'))  # Batch size for embeddings
 MAX_WORKERS = int(os.getenv('MAX_WORKERS', '4'))  # Number of worker threads
 REQUEST_TIMEOUT = int(os.getenv('REQUEST_TIMEOUT', '60'))  # Request timeout in seconds
+
+# Performance Optimization Settings
+PARALLEL_EXTRACTION = os.getenv('PARALLEL_EXTRACTION', 'true').lower() == 'true'  # Enable parallel Decision Atom extraction
+EXTRACTION_MAX_WORKERS = int(os.getenv('EXTRACTION_MAX_WORKERS', '5'))  # Number of parallel workers for extraction
+ENABLE_HYBRID_ENHANCEMENT = os.getenv('ENABLE_HYBRID_ENHANCEMENT', 'true').lower() == 'true'  # Enable hybrid graph enhancement
+FAST_MODE = os.getenv('FAST_MODE', 'false').lower() == 'true'  # Fast mode: skip hybrid enhancement, use parallel extraction
 
 # ============================================================================
 # Validation Functions

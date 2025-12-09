@@ -4,7 +4,6 @@ Compare extracted nodes/edges with ground truth CSV files
 
 import csv
 from services.ontology.neo4j_client import Neo4jClient
-from services.ontology.name_normalizer import NameNormalizer
 from collections import defaultdict
 
 print("\n" + "="*100)
@@ -193,31 +192,27 @@ critical_nodes = {
 }
 
 found_critical = {}
-normalizer = NameNormalizer()
 
 for node_label, expected_type in critical_nodes.items():
-    # Check if node exists in extracted nodes using name normalization
+    # Check if node exists in extracted nodes (exact or case-insensitive match)
     found = False
     best_match = None
-    best_score = 0.0
     
     for node in extracted_by_type.get(expected_type, []):
         extracted_name = node.get("n.name", "")
         if not extracted_name:
             continue
         
-        # Use name normalization for fuzzy matching
-        is_match, score = normalizer.fuzzy_match(extracted_name, node_label)
-        if is_match and score > best_score:
-            best_score = score
+        # Simple case-insensitive matching
+        if extracted_name.lower() == node_label.lower() or extracted_name.lower().replace(" ", "") == node_label.lower().replace(" ", ""):
             best_match = {
                 'found': True,
                 'name': extracted_name,
                 'value': node.get("n.value"),
-                'type': expected_type,
-                'similarity': score
+                'type': expected_type
             }
             found = True
+            break
     
     if found and best_match:
         found_critical[node_label] = best_match

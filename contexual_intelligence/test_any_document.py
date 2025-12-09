@@ -5,12 +5,16 @@ Simple test script to run the full pipeline on any document:
 1. Document Ingestion
 2. Graph Building (Decision Atom Extraction)
 3. Draft Generation
+4. Graph Export to CSV
 
 Usage:
     python test_any_document.py <document_path> [matter_id]
 
 Example:
-    python test_any_document.py "test_docs/QLaws - Venture Term Sheet (sample).pdf" test_venture_001
+    python test_any_document.py "test_docs/LOI - Zephyr.pdf" zephyr_loi_test_001
+
+The script will automatically export the complete ontology graph (nodes, edges, 
+decision atoms, clauses) to a CSV file in the output/ directory after processing.
 """
 
 import sys
@@ -53,6 +57,7 @@ try:
     from services.ontology.graph_builder import AutonomousGraphBuilder
     from services.drafting.draft_generator import DraftGenerator
     from services.ontology.ontology_service import OntologyService
+    from export_graph_to_csv import export_graph_to_csv
 except ImportError as e:
     print(f"❌ Missing dependencies: {e}", file=sys.stderr)
     print("Please install requirements: pip install -r requirements.txt", file=sys.stderr)
@@ -209,7 +214,7 @@ class PipelineTimer:
             memory_info = ""
             if track_memory:
                 end_memory = self.monitor.get_memory_usage()
-                memory_delta = end_memory - start_memory
+                memory_delta = end_memory - start_memory if start_memory else 0
                 memory_info = f" | Mem: {start_memory:.1f}→{end_memory:.1f} MB (Δ{memory_delta:+.1f})"
             
             # Log warning if substep is slow
@@ -224,6 +229,7 @@ class PipelineTimer:
                 'memory': end_memory if track_memory else None,
                 'slow': substep_duration > 2.0
             })
+    
 
 
 def test_document_pipeline(
@@ -360,6 +366,7 @@ def test_document_pipeline(
             
             results["stages"]["graph_building"] = {
                 "status": "success",
+                "document_id": document.id,
                 "nodes_created": graph_summary.get("nodes_created", 0),
                 "edges_created": graph_summary.get("edges_created", 0),
                 "clauses_created": graph_summary.get("clauses_created", 0),
@@ -479,6 +486,15 @@ def test_document_pipeline(
         else:
             logger.info("⚠️  Draft generation skipped (no Decision Atoms)")
         
+        # Show CSV export status
+        if "csv_export" in results.get("stages", {}):
+            csv_status = results["stages"]["csv_export"].get("status", "unknown")
+            if csv_status == "success":
+                csv_file = results["stages"]["csv_export"].get("csv_file", "")
+                logger.info(f"✅ Graph exported to CSV: {csv_file}")
+            else:
+                logger.info(f"⚠️  CSV export: {csv_status}")
+        
         logger.info("\n" + "-"*100)
         logger.info("TIMING BREAKDOWN")
         logger.info("-"*100)
@@ -490,6 +506,9 @@ def test_document_pipeline(
         logger.info(f"Stage 2 - Graph Building:          {graph_time:.2f}s ({graph_time/total_duration*100:.1f}%)")
         if draft_time > 0:
             logger.info(f"Stage 3 - Draft Generation:        {draft_time:.2f}s ({draft_time/total_duration*100:.1f}%)")
+        csv_export_time = results['timings'].get('csv_export', 0)
+        if csv_export_time > 0:
+            logger.info(f"Stage 4 - CSV Export:               {csv_export_time:.2f}s ({csv_export_time/total_duration*100:.1f}%)")
         logger.info("-"*100)
         logger.info(f"TOTAL PIPELINE TIME:                {total_duration:.2f}s")
         
@@ -520,6 +539,41 @@ def test_document_pipeline(
             "peak_cpu_percent": monitor.get_cpu_percent(),
             "processing_speed_chars_per_sec": len(document.content) / total_duration if total_duration > 0 else 0
         }
+        
+        # Stage 4: Export Graph to CSV
+        try:
+            with PipelineTimer("STAGE 4: Graph Export to CSV", logger, monitor) as export_timer:
+                logger.info("-"*100)
+                
+                with export_timer.substep_timer("Export graph to CSV"):
+                    csv_file = export_graph_to_csv(
+                        matter_id=matter_id,
+                        document_id=document.id,
+                        output_file=None  # Auto-generate filename
+                    )
+                    
+                    if csv_file:
+                        logger.info(f"✅ Graph exported to CSV: {csv_file}")
+                        results["stages"]["csv_export"] = {
+                            "status": "success",
+                            "csv_file": csv_file
+                        }
+                        results["timings"]["csv_export"] = export_timer.duration or 0
+                    else:
+                        logger.warning("⚠️  CSV export failed or Neo4j not available")
+                        results["stages"]["csv_export"] = {
+                            "status": "failed",
+                            "reason": "Export function returned None"
+                        }
+                        results["timings"]["csv_export"] = export_timer.duration or 0
+        except Exception as e:
+            logger.warning(f"⚠️  CSV export error: {e}")
+            logger.debug(f"   Traceback: {traceback.format_exc()}")
+            results["stages"]["csv_export"] = {
+                "status": "error",
+                "error": str(e)
+            }
+            results["timings"]["csv_export"] = 0
         
         return results
         

@@ -2,12 +2,10 @@
 Ontology Service Module
 
 Handles Matter Graph operations, Decision Atom management, and graph queries.
-Includes qlaws-graph integration for Document → Clause → Term relationships.
 """
 
 from .neo4j_client import Neo4jClient
 from .graph_builder import AutonomousGraphBuilder
-from .qlaws_graph_adapter import QLawsGraphAdapter
 
 # Optional imports (may not exist in all configurations)
 try:
@@ -23,7 +21,6 @@ except ImportError:
 __all__ = [
     "Neo4jClient",
     "AutonomousGraphBuilder",
-    "QLawsGraphAdapter",
 ]
 
 # Add optional exports if available

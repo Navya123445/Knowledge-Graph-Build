@@ -1,0 +1,31 @@
+## Indemnification
+
+### 1. Indemnification Obligations of the Sellers
+The Sellers shall indemnify, defend, and hold harmless the Buyer and its affiliates, and their respective officers, directors, employees, and agents (collectively, the "Indemnified Parties") from and against any and all losses, damages, liabilities, claims, costs, and expenses (including reasonable attorneys' fees) arising out of or resulting from:
+
+1.1. Any breach of the representations, warranties, or covenants made by the Sellers in this Agreement.
+
+1.2. Pre-Closing tax liabilities and specified identified risks, subject to the limitations set forth herein.
+
+### 2. Cap on Indemnification
+The Sellers' aggregate liability for indemnifiable claims shall not exceed EUR 10,365,042.35, which represents 10% of the Base Purchase Price of EUR 103,650,423.50. 
+
+### 3. Basket Provisions
+The Sellers shall not be liable for any indemnifiable claims unless the aggregate amount of such claims exceeds EUR 500,000 (the "Basket Amount"). Once the Basket Amount is exceeded, the Sellers shall be liable for the full amount of the indemnifiable claims, subject to the Cap on Indemnification.
+
+### 4. Limitations on Indemnification
+4.1. The indemnification obligations of the Sellers shall survive for a period of 18 months following the Closing Date for general claims and for a period of 36 months for claims arising from fundamental warranties.
+
+4.2. The Sellers shall not be liable for any claims that fall below a de minimis threshold of EUR 100,000.
+
+### 5. Escrow Provisions
+An amount equal to EUR 10,365,042.35, which represents 10% of the Base Purchase Price, shall be held in escrow for a period of 12 months following the Closing Date to satisfy any indemnifiable claims.
+
+### 6. Notice Requirements
+The Indemnified Parties shall provide written notice to the Sellers of any claim for indemnification within 30 days of becoming aware of such claim.
+
+### 7. Governing Law and Dispute Resolution
+This indemnification section shall be governed by and construed in accordance with Swedish law. Any disputes arising out of or in connection with this indemnification section shall be resolved by arbitration in Stockholm under the SCC Arbitration Institute Rules.
+
+### 8. General Provisions
+The following terms are standard market terms as the LOI did not specify: Cap Percentage, Basket Amount, De Minimis Threshold, General Survival Period, Fundamental Survival Period, Escrow Percentage, Escrow Duration, and Notice Period.

@@ -32,13 +32,13 @@ from services.provenance.provenance_service import ProvenanceService
 from config.schemas import DecisionAtom
 from config.ontology_schema import MatterNode, DocumentNode
 
-# Import authentication from qlaws-multi-tenant integration
+# Import authentication from qlaws-multi-tenant_v2 integration
 from api.auth import get_authenticated_user, get_optional_auth, require_permission
 
 logger = logging.getLogger(__name__)
 
-# Add qlaws-multi-tenant to path for middleware
-qlaws_multi_tenant_path = Path(__file__).parent.parent.parent / "qlaws-mulit-tenant"
+# Add qlaws-multi-tenant_v2 to path for middleware
+qlaws_multi_tenant_path = Path(__file__).parent.parent.parent / "qlaws-mulit-tenant_v2"
 if str(qlaws_multi_tenant_path) not in sys.path:
     sys.path.insert(0, str(qlaws_multi_tenant_path))
 
@@ -47,7 +47,7 @@ try:
     from app.dependencies.rls import tenant_context_middleware
     TENANT_MIDDLEWARE_AVAILABLE = True
 except ImportError:
-    logger.warning("qlaws-multi-tenant tenant middleware not available, using fallback")
+    logger.warning("qlaws-multi-tenant_v2 tenant middleware not available, using fallback")
     TENANT_MIDDLEWARE_AVAILABLE = False
     
     async def tenant_context_middleware(request: Request, call_next):
@@ -74,7 +74,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Tenant context middleware (from qlaws-multi-tenant)
+# Tenant context middleware (from qlaws-multi-tenant_v2)
 # This extracts tenant_id from JWT or X-Tenant-ID header
 app.middleware("http")(tenant_context_middleware)
 
@@ -154,10 +154,10 @@ class ImpactAnalysisResponse(BaseModel):
 
 
 # ============================================================================
-# Authentication (Integrated with qlaws-multi-tenant)
+# Authentication (Integrated with qlaws-multi-tenant_v2)
 # ============================================================================
 # Authentication is now handled by get_authenticated_user from api.auth
-# which integrates with qlaws-multi-tenant JWT system
+# which integrates with qlaws-multi-tenant_v2 JWT system
 
 
 # ============================================================================

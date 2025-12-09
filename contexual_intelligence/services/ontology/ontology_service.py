@@ -9,6 +9,7 @@ from typing import List, Dict, Any, Optional
 from services.ontology.neo4j_client import Neo4jClient
 from config.ontology_schema import NodeType, EdgeType, DecisionAtomNode, DocumentNode
 from config.schemas import DecisionAtom
+from config.settings import RAG_HYBRID_ALPHA
 import logging
 import re
 from datetime import datetime
@@ -53,32 +54,18 @@ class OntologyService:
         logger.info(f"Getting Deal Facts for matter: {matter_id} (tenant: {tenant_id})")
         
         try:
-            # Query: Get all DecisionAtom nodes for this matter
-            # Try multiple paths: via relationships OR via matter_id property
-            # Include direct relationships: MATTER_HAS_DECISION_ATOM and DOCUMENT_HAS_DECISION_ATOM
+            # OPTIMIZATION: Use direct property query (much faster than multiple OPTIONAL MATCH)
+            # DecisionAtom nodes have matter_id property, so we can query directly
             if tenant_id:
-                # Enforce tenant isolation - try relationship path first, then fallback to property match
                 query = """
-                MATCH (m:Matter {matter_id: $matter_id, tenant_id: $tenant_id})
-                OPTIONAL MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)-[:CLAUSE_HAS_DECISION_ATOM]->(a1:DecisionAtom)
-                OPTIONAL MATCH (m)-[:MATTER_HAS_DECISION_ATOM]->(a2:DecisionAtom)
-                OPTIONAL MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d2:Document)-[:DOCUMENT_HAS_DECISION_ATOM]->(a3:DecisionAtom)
-                OPTIONAL MATCH (a4:DecisionAtom {matter_id: $matter_id, tenant_id: $tenant_id})
-                WITH DISTINCT COALESCE(a1, a2, a3, a4) as a
-                WHERE a IS NOT NULL
+                MATCH (a:DecisionAtom {matter_id: $matter_id, tenant_id: $tenant_id})
                 RETURN a
                 ORDER BY a.name, a.created_at
                 """
                 params = {"matter_id": matter_id, "tenant_id": tenant_id}
             else:
                 query = """
-                MATCH (m:Matter {matter_id: $matter_id})
-                OPTIONAL MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d:Document)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)-[:CLAUSE_HAS_DECISION_ATOM]->(a1:DecisionAtom)
-                OPTIONAL MATCH (m)-[:MATTER_HAS_DECISION_ATOM]->(a2:DecisionAtom)
-                OPTIONAL MATCH (m)-[:MATTER_HAS_DOCUMENT]->(d2:Document)-[:DOCUMENT_HAS_DECISION_ATOM]->(a3:DecisionAtom)
-                OPTIONAL MATCH (a4:DecisionAtom {matter_id: $matter_id})
-                WITH DISTINCT COALESCE(a1, a2, a3, a4) as a
-                WHERE a IS NOT NULL
+                MATCH (a:DecisionAtom {matter_id: $matter_id})
                 RETURN a
                 ORDER BY a.name, a.created_at
                 """
@@ -99,16 +86,10 @@ class OntologyService:
                             decision_atoms.append(decision_atom)
                             seen_atom_ids.add(atom_id)
             
-            # Fallback: If fewer Decision Atoms found than expected, try additional queries
-            # This helps catch atoms that might not have proper relationships
+            # OPTIMIZATION: Use simpler direct property query (faster than multiple OPTIONAL MATCH)
+            # Since DecisionAtom nodes have matter_id property, we can query directly
             if len(decision_atoms) == 0 or len(decision_atoms) < len(results) * 0.5:  # If we found less than 50% of expected
-                logger.debug(f"Found {len(decision_atoms)} Decision Atoms via relationships, trying direct property match to find missing atoms...")
-                fallback_query = """
-                MATCH (a:DecisionAtom {matter_id: $matter_id})
-                RETURN a
-                ORDER BY a.name, a.created_at
-                """
-                fallback_params = {"matter_id": matter_id}
+                logger.debug(f"Found {len(decision_atoms)} Decision Atoms via relationships, trying direct property match...")
                 if tenant_id:
                     fallback_query = """
                     MATCH (a:DecisionAtom {matter_id: $matter_id, tenant_id: $tenant_id})
@@ -116,6 +97,13 @@ class OntologyService:
                     ORDER BY a.name, a.created_at
                     """
                     fallback_params = {"matter_id": matter_id, "tenant_id": tenant_id}
+                else:
+                    fallback_query = """
+                    MATCH (a:DecisionAtom {matter_id: $matter_id})
+                    RETURN a
+                    ORDER BY a.name, a.created_at
+                    """
+                    fallback_params = {"matter_id": matter_id}
                 
                 fallback_results = self.neo4j.query(fallback_query, fallback_params)
                 for record in fallback_results:
@@ -128,17 +116,6 @@ class OntologyService:
                                 decision_atoms.append(decision_atom)
                                 seen_atom_ids.add(atom_id)
                                 logger.debug(f"Found missing DecisionAtom via fallback query: {atom_id} ({atom_data.get('name')})")
-                
-                fallback_results = self.neo4j.query(fallback_query, fallback_params)
-                for record in fallback_results:
-                    atom_data = record.get("a", {})
-                    if atom_data:
-                        atom_id = atom_data.get("atom_id") or atom_data.get("id")
-                        if atom_id and atom_id not in seen_atom_ids:
-                            decision_atom = self._node_to_decision_atom(atom_data)
-                            if decision_atom:
-                                decision_atoms.append(decision_atom)
-                                seen_atom_ids.add(atom_id)
             
             logger.info(f"Found {len(decision_atoms)} Decision Atoms for matter {matter_id}")
             return decision_atoms
@@ -218,26 +195,348 @@ class OntologyService:
         self,
         source_terms: List[Dict[str, Any]],
         document_type: Optional[str] = None,
-        tenant_id: str = "default"
+        tenant_id: str = "default",
+        query_text: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         """
-        Find precedent documents based on Decision Atoms with enhanced matching.
+        Find precedent documents using hybrid search: structured (Decision Atoms) + vector (semantic).
         
         Enhanced matching:
         - cap_percent: within 5% range
         - basket_type: exact match
         - industry: exact match
         - Other numeric atoms: within reasonable range
+        - Vector similarity: semantic similarity of clause content
         
         Args:
             source_terms: List of Decision Atoms to match (e.g., [{"name": "cap_percent", "value": 15.0}])
             document_type: Optional document type filter (e.g., "SPA", "LOI")
             tenant_id: Tenant identifier for multi-tenancy
+            query_text: Optional text query for vector search (if not provided, uses Decision Atoms)
         
         Returns:
             List of document dictionaries with similarity scores and matched atoms
         """
-        logger.info(f"Finding precedent documents for {len(source_terms)} Decision Atoms (enhanced matching)")
+        logger.info(f"Finding precedent documents for {len(source_terms)} Decision Atoms (hybrid search: structured + vector)")
+        
+        # Try hybrid search if query_text provided or embeddings available
+        if query_text:
+            return self._find_precedents_hybrid(source_terms, document_type, tenant_id, query_text)
+        else:
+            # Fallback to structured-only search
+            return self._find_precedents_structured(source_terms, document_type, tenant_id)
+    
+    def _find_precedents_hybrid(
+        self,
+        source_terms: List[Dict[str, Any]],
+        document_type: Optional[str] = None,
+        tenant_id: str = "default",
+        query_text: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Hybrid search: combines structured (Decision Atoms) and vector (semantic) search.
+        """
+        try:
+            from services.generation.embedding_service import EmbeddingService
+            embedding_service = EmbeddingService()
+        except Exception as e:
+            logger.warning(f"Could not initialize embedding service for hybrid search: {e}. Falling back to structured search.")
+            return self._find_precedents_structured(source_terms, document_type, tenant_id)
+        
+        # Generate query embedding
+        if not query_text:
+            # Build query text from Decision Atoms
+            query_parts = [f"{term.get('name', '')}: {term.get('value', '')}" for term in source_terms]
+            query_text = " ".join(query_parts)
+        
+        try:
+            query_embedding = embedding_service.generate_embedding(query_text)
+        except Exception as e:
+            logger.warning(f"Could not generate query embedding: {e}. Falling back to structured search.")
+            return self._find_precedents_structured(source_terms, document_type, tenant_id)
+        
+        # Build hybrid query: vector similarity + structured matching
+        conditions = []
+        params = {
+            "tenant_id": tenant_id,
+            "source_terms": source_terms,
+            "query_embedding": query_embedding
+        }
+        
+        if document_type:
+            conditions.append("d.document_type = $document_type")
+            params["document_type"] = document_type
+        
+        where_clause = " AND ".join(conditions) if conditions else ""
+        if where_clause:
+            where_clause = "WHERE " + where_clause
+        
+        # Hybrid query: vector similarity + Decision Atom matching
+        # Note: Neo4j vector similarity uses db.index.vector.queryNodes() in 5.11+
+        # For compatibility, we'll do vector similarity in Python after fetching
+        query = f"""
+        MATCH (d:Document)
+        MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
+        WHERE c.embedding IS NOT NULL
+        {where_clause.replace("WHERE", "AND") if where_clause else ""}
+        OPTIONAL MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(a:DecisionAtom)
+        WITH d, c, COLLECT(DISTINCT a) as atoms
+        RETURN d, c, atoms
+        LIMIT 50
+        """
+        
+        results = self.neo4j.query(query, params)
+        
+        # Calculate hybrid scores
+        document_scores = {}  # document_id -> {structured_score, vector_score, combined_score, ...}
+        
+        for record in results:
+            doc_data = record.get("d", {})
+            clause_data = record.get("c", {})
+            atoms = record.get("atoms", [])
+            
+            if not doc_data or not clause_data:
+                continue
+            
+            doc_id = doc_data.get("document_id")
+            clause_embedding = clause_data.get("embedding")
+            
+            if not clause_embedding:
+                continue
+            
+            # Calculate vector similarity
+            try:
+                vector_similarity = self._cosine_similarity(query_embedding, clause_embedding)
+            except:
+                vector_similarity = 0.0
+            
+            # Calculate structured similarity (Decision Atom matching)
+            structured_score = 0.0
+            matched_atoms = []
+            value_matches = 0
+            
+            for term in source_terms:
+                term_name = term.get("name")
+                term_value = term.get("value")
+                
+                for atom in atoms:
+                    if atom.get("name") == term_name:
+                        atom_value = atom.get("value")
+                        atom_value_type = atom.get("value_type", "")
+                        
+                        is_match = self._check_atom_value_match(term_name, term_value, atom_value, atom_value_type)
+                        if is_match:
+                            matched_atoms.append(term_name)
+                            value_matches += 1
+                            break
+            
+            if source_terms:
+                structured_score = float(value_matches) / float(len(source_terms))
+            
+            # Combine scores: RAG_HYBRID_ALPHA = weight for vector, (1-alpha) = weight for structured
+            alpha = RAG_HYBRID_ALPHA
+            combined_score = (alpha * vector_similarity) + ((1 - alpha) * structured_score)
+            
+            # Aggregate by document (take best clause score per document)
+            if doc_id not in document_scores or combined_score > document_scores[doc_id]["combined_score"]:
+                document_scores[doc_id] = {
+                    "document_id": doc_id,
+                    "title": doc_data.get("title"),
+                    "document_type": doc_data.get("document_type"),
+                    "matter_id": doc_data.get("matter_id"),
+                    "structured_score": structured_score,
+                    "vector_score": vector_similarity,
+                    "combined_score": combined_score,
+                    "matched_atoms": matched_atoms,
+                    "created_at": doc_data.get("created_at")
+                }
+        
+        # Convert to list and sort by combined score
+        precedent_docs = list(document_scores.values())
+        precedent_docs.sort(key=lambda x: x["combined_score"], reverse=True)
+        precedent_docs = precedent_docs[:10]  # Top 10
+        
+        # Get clauses for each document
+        for doc in precedent_docs:
+            doc["clauses"] = self._get_document_clauses(doc["document_id"])
+            doc["similarity_score"] = doc["combined_score"]  # For backward compatibility
+            doc["matches"] = len(doc["matched_atoms"])
+            doc["total_terms"] = len(source_terms)
+        
+        logger.info(f"Found {len(precedent_docs)} precedent documents (hybrid search)")
+        return precedent_docs
+    
+    def _find_precedents_structured(
+        self,
+        source_terms: List[Dict[str, Any]],
+        document_type: Optional[str] = None,
+        tenant_id: str = "default"
+    ) -> List[Dict[str, Any]]:
+        """
+        Structured search only (original implementation).
+        """
+        logger.info(f"Using structured search only for {len(source_terms)} Decision Atoms")
+        
+        try:
+            if not source_terms:
+                logger.warning("No source terms provided for precedent search")
+                return []
+            
+            # Build enhanced matching query
+            conditions = []
+            params = {
+                "tenant_id": tenant_id,
+                "source_terms": source_terms
+            }
+            
+            if document_type:
+                conditions.append("d.document_type = $document_type")
+                params["document_type"] = document_type
+            
+            where_clause = " AND ".join(conditions) if conditions else ""
+            if where_clause:
+                where_clause = "WHERE " + where_clause
+            
+            query = f"""
+            MATCH (d:Document)
+            MATCH (d)-[:DOCUMENT_HAS_CLAUSE]->(c:Clause)
+            MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(a:DecisionAtom)
+            {where_clause}
+            WITH d, COLLECT(DISTINCT a) as atoms
+            WITH d, atoms,
+                 SIZE([term IN $source_terms WHERE 
+                       ANY(atom IN atoms WHERE atom.name = term.name)]) as matches,
+                 SIZE($source_terms) as total_terms
+            WHERE matches > 0
+            RETURN d, atoms, matches, total_terms
+            ORDER BY matches DESC
+            LIMIT 20
+            """
+            
+            results = self.neo4j.query(query, params)
+            
+            precedent_docs = []
+            for record in results:
+                doc_data = record.get("d", {})
+                atoms = record.get("atoms", [])
+                matches = record.get("matches", 0)
+                total_terms = record.get("total_terms", 0)
+                
+                if not doc_data:
+                    continue
+                
+                # Calculate enhanced similarity with value-based matching
+                matched_atoms = []
+                value_matches = 0
+                
+                for term in source_terms:
+                    term_name = term.get("name")
+                    term_value = term.get("value")
+                    
+                    for atom in atoms:
+                        if atom.get("name") == term_name:
+                            atom_value = atom.get("value")
+                            atom_value_type = atom.get("value_type", "")
+                            
+                            is_match = self._check_atom_value_match(term_name, term_value, atom_value, atom_value_type)
+                            if is_match:
+                                matched_atoms.append(term_name)
+                                value_matches += 1
+                                break
+                
+                similarity_score = float(value_matches) / float(total_terms) if total_terms > 0 else 0.0
+                
+                if value_matches > 0:
+                    clauses = self._get_document_clauses(doc_data.get("document_id"))
+                    
+                    precedent_docs.append({
+                        "document_id": doc_data.get("document_id"),
+                        "title": doc_data.get("title"),
+                        "document_type": doc_data.get("document_type"),
+                        "matter_id": doc_data.get("matter_id"),
+                        "similarity_score": similarity_score,
+                        "matches": value_matches,
+                        "total_terms": int(total_terms),
+                        "matched_atoms": matched_atoms,
+                        "clauses": clauses,
+                        "created_at": doc_data.get("created_at")
+                    })
+            
+            precedent_docs.sort(key=lambda x: x["similarity_score"], reverse=True)
+            precedent_docs = precedent_docs[:10]
+            
+            logger.info(f"Found {len(precedent_docs)} precedent documents (structured search)")
+            return precedent_docs
+            
+        except Exception as e:
+            logger.error(f"Error finding precedent documents: {e}", exc_info=True)
+            return []
+    
+    def _check_atom_value_match(
+        self,
+        term_name: str,
+        term_value: Any,
+        atom_value: Any,
+        atom_value_type: str
+    ) -> bool:
+        """Check if atom value matches term value based on type."""
+        if term_name == "cap_percent" and atom_value_type == "float":
+            try:
+                val = float(atom_value)
+                term_val = float(term_value)
+                return abs(val - term_val) <= 5.0
+            except:
+                return False
+        
+        elif term_name == "escrow_percent" and atom_value_type == "float":
+            try:
+                val = float(atom_value)
+                term_val = float(term_value)
+                return abs(val - term_val) <= 3.0
+            except:
+                return False
+        
+        elif term_name == "survival_general_months" and atom_value_type == "int":
+            try:
+                val = int(atom_value)
+                term_val = int(term_value)
+                return abs(val - term_val) <= 6
+            except:
+                return False
+        
+        elif term_name in ["basket_type", "industry"] and atom_value_type == "string":
+            return str(atom_value) == str(term_value)
+        
+        elif atom_value_type in ["float", "int"]:
+            try:
+                val = float(atom_value)
+                term_val = float(term_value)
+                return abs(val - term_val) <= term_val * 0.1
+            except:
+                return False
+        
+        return False
+    
+    def _cosine_similarity(self, vec1: List[float], vec2: List[float]) -> float:
+        """Calculate cosine similarity between two vectors."""
+        try:
+            import numpy as np
+            vec1_array = np.array(vec1)
+            vec2_array = np.array(vec2)
+            dot_product = np.dot(vec1_array, vec2_array)
+            norm1 = np.linalg.norm(vec1_array)
+            norm2 = np.linalg.norm(vec2_array)
+            if norm1 == 0 or norm2 == 0:
+                return 0.0
+            return float(dot_product / (norm1 * norm2))
+        except ImportError:
+            # Fallback without numpy
+            dot_product = sum(a * b for a, b in zip(vec1, vec2))
+            norm1 = sum(a * a for a in vec1) ** 0.5
+            norm2 = sum(b * b for b in vec2) ** 0.5
+            if norm1 == 0 or norm2 == 0:
+                return 0.0
+            return float(dot_product / (norm1 * norm2))
         
         try:
             if not source_terms:

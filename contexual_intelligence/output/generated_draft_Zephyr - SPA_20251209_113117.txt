@@ -1,0 +1,27 @@
+## Indemnification
+
+### 1. Indemnification Obligations of the Sellers
+1.1 The Seller shall indemnify, defend, and hold harmless the Buyer and its Affiliates, and their respective officers, directors, employees, and agents (collectively, the "Indemnified Parties") from and against any and all losses, damages, liabilities, claims, costs, and expenses (including reasonable attorneys' fees) (collectively, "Losses") arising out of or resulting from:
+   a. Any breach of the representations, warranties, or covenants made by the Seller in this Agreement;
+   b. Any Actual Tax Liability incurred by a Zephyr Entity, including any Effective Tax Liability or Accounts Relief that has been treated as an asset of a Zephyr Entity in the Closing Statement;
+   c. Any Tax Covenant Claim pursuant to paragraph 2.1(b) of this Agreement;
+   d. Any claim arising from the Seller's failure to comply with applicable Anti-Corruption Laws, including the U.S. Foreign Corrupt Practices Act of 1977.
+
+### 2. Scope of Indemnifiable Claims
+2.1 The Seller's indemnification obligations shall be subject to the following limitations:
+   a. The aggregate liability of the Seller for all indemnifiable claims shall not exceed twenty percent (20%) of the Purchase Price.
+   b. The Seller shall not be liable for any Losses unless the aggregate amount of such Losses exceeds an amount equal to zero point one percent (0.1%) of the Purchase Price (the "Basket Amount"), in which case the Seller shall be liable for the full amount of such Losses exceeding the Basket Amount.
+
+### 3. Limitations on Indemnification
+3.1 The indemnification obligations of the Seller shall survive for a period of:
+   a. Twelve (12) months following the Closing Date for all claims except for claims arising from breaches of Fundamental Warranties, which shall survive for a period of twenty-four (24) months following the Closing Date.
+3.2 No claim for indemnification shall be made unless the Buyer provides written notice of such claim to the Seller within six (6) months of the date the Buyer becomes aware of the facts giving rise to such claim.
+
+### 4. Escrow Provisions
+4.1 An amount equal to ten percent (10%) of the Purchase Price shall be held in escrow (the "Escrow Amount") for a period of twelve (12) months following the Closing Date to satisfy any indemnification claims made by the Buyer under this Agreement.
+4.2 The Escrow Amount shall be released to the Seller upon the expiration of the escrow period, provided that no claims for indemnification are pending at that time.
+
+### 5. General Provisions
+5.1 Notice Requirements: Any notice required or permitted to be given under this Section shall be in writing and shall be deemed to have been duly given when delivered personally, sent by facsimile or electronic mail, or sent by registered or certified mail, return receipt requested, to the respective parties at their addresses set forth in this Agreement.
+5.2 Governing Law: This Agreement shall be governed by and construed in accordance with the laws of [Governing Law].
+5.3 Dispute Resolution: Any dispute arising out of or relating to this Agreement shall be resolved in accordance with the dispute resolution provisions set forth in this Agreement.

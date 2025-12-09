@@ -1,8 +1,8 @@
 """
-Authentication and authorization integration with qlaws-multi-tenant.
+Authentication and authorization integration with qlaws-multi-tenant_v2.
 
 This module provides authentication dependencies that integrate with
-the qlaws-multi-tenant system for JWT-based auth and RBAC.
+the qlaws-multi-tenant_v2 system for JWT-based auth and RBAC.
 """
 
 import sys
@@ -11,8 +11,8 @@ from typing import Optional, Dict, Any
 from uuid import UUID
 from fastapi import Depends, HTTPException, Request, status
 
-# Add qlaws-multi-tenant to path
-qlaws_multi_tenant_path = Path(__file__).parent.parent.parent / "qlaws-mulit-tenant"
+# Add qlaws-multi-tenant_v2 to path
+qlaws_multi_tenant_path = Path(__file__).parent.parent.parent / "qlaws-mulit-tenant_v2"
 if str(qlaws_multi_tenant_path) not in sys.path:
     sys.path.insert(0, str(qlaws_multi_tenant_path))
 
@@ -29,8 +29,8 @@ try:
     auth_settings.JWT_SECRET_KEY = JWT_SECRET_KEY
     auth_settings.JWT_ALGORITHM = JWT_ALGORITHM
 except ImportError as e:
-    # Fallback for development when qlaws-multi-tenant not available
-    print(f"Warning: Could not import qlaws-multi-tenant modules: {e}")
+    # Fallback for development when qlaws-multi-tenant_v2 not available
+    print(f"Warning: Could not import qlaws-multi-tenant_v2 modules: {e}")
     print("Using fallback authentication (development mode)")
     
     # Fallback implementations
@@ -61,7 +61,7 @@ async def get_authenticated_user(
     """
     Extract authenticated user and tenant from JWT.
     
-    Uses JWT_SECRET_KEY from config.settings (shared with qlaws-multi-tenant .env).
+    Uses JWT_SECRET_KEY from config.settings (shared with qlaws-multi-tenant_v2 .env).
     
     Returns:
         {

@@ -15,6 +15,8 @@ from services.generation.llm_service import LLMService
 import logging
 import uuid
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from config.settings import PARALLEL_EXTRACTION, EXTRACTION_MAX_WORKERS
 
 logger = logging.getLogger(__name__)
 
@@ -131,10 +133,12 @@ Return ONLY the JSON object starting with { and ending with }."""
         document_id: str,
         matter_id: Optional[str] = None,
         document_type: Optional[str] = None,
-        document_title: Optional[str] = None
+        document_title: Optional[str] = None,
+        parallel: Optional[bool] = None,
+        max_workers: Optional[int] = None
     ) -> List[DecisionAtom]:
         """
-        TWO-PHASE AUTONOMOUS EXTRACTION:
+        TWO-PHASE AUTONOMOUS EXTRACTION with optional parallel processing:
         
         Phase 1: Comprehensive Extraction - Extract ALL structured data from document
         Phase 2: Template-Based Filtering - Filter/map based on document type repository
@@ -148,10 +152,18 @@ Return ONLY the JSON object starting with { and ending with }."""
             matter_id: Optional matter identifier
             document_type: Optional document type (used for Phase 2 filtering)
             document_title: Optional document title (used for Phase 2 filtering and metadata extraction)
+            parallel: If True, process clauses in parallel (default: from PARALLEL_EXTRACTION config)
+            max_workers: Number of parallel workers (default: from EXTRACTION_MAX_WORKERS config)
         
         Returns:
             List of DecisionAtom objects (filtered and mapped based on document type)
         """
+        # Use config defaults if not specified
+        if parallel is None:
+            parallel = PARALLEL_EXTRACTION
+        if max_workers is None:
+            max_workers = EXTRACTION_MAX_WORKERS
+        
         logger.info(f"Starting TWO-PHASE extraction from document: {document_id} (processing {len(clauses)} clauses)")
         
         # PHASE 1: COMPREHENSIVE EXTRACTION - Extract ALL structured data
@@ -164,15 +176,41 @@ Return ONLY the JSON object starting with { and ending with }."""
         if metadata_atoms:
             logger.info(f"Extracted {len(metadata_atoms)} Decision Atoms from document metadata")
         
-        # Extract from each clause (comprehensive extraction - no filtering)
-        for clause in clauses:
-            try:
-                atoms = self.extract_from_clause(clause, document_id, matter_id, document_type, document_title)
-                all_atoms.extend(atoms)
-            except Exception as e:
-                # Never fail on individual clause - continue processing
-                logger.warning(f"Error extracting from clause {clause.id}, continuing: {e}")
-                continue
+        # Extract from each clause - PARALLEL or SEQUENTIAL
+        if parallel and len(clauses) > 1:
+            logger.info(f"Processing {len(clauses)} clauses in parallel (max_workers={max_workers})")
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                future_to_clause = {
+                    executor.submit(
+                        self.extract_from_clause,
+                        clause, document_id, matter_id, document_type, document_title
+                    ): clause for clause in clauses
+                }
+                
+                completed = 0
+                for future in as_completed(future_to_clause):
+                    clause = future_to_clause[future]
+                    completed += 1
+                    try:
+                        atoms = future.result()
+                        all_atoms.extend(atoms)
+                        if completed % 5 == 0:
+                            logger.debug(f"Completed {completed}/{len(clauses)} clauses")
+                    except Exception as e:
+                        logger.warning(f"Error extracting from clause {clause.id}, continuing: {e}")
+                        continue
+            logger.info(f"Parallel extraction complete: {len(clauses)} clauses processed")
+        else:
+            # Sequential processing (original behavior)
+            logger.info(f"Processing {len(clauses)} clauses sequentially")
+            for clause in clauses:
+                try:
+                    atoms = self.extract_from_clause(clause, document_id, matter_id, document_type, document_title)
+                    all_atoms.extend(atoms)
+                except Exception as e:
+                    # Never fail on individual clause - continue processing
+                    logger.warning(f"Error extracting from clause {clause.id}, continuing: {e}")
+                    continue
         
         # Extract from full document for document-level terms
         try:
@@ -186,14 +224,22 @@ Return ONLY the JSON object starting with { and ending with }."""
         
         logger.info(f"PHASE 1 Complete: Extracted {len(all_atoms)} Decision Atoms (comprehensive, unfiltered)")
         
+        # Filter out atoms with None/null values (prevents Pydantic validation errors)
+        atoms_before_filter = len(all_atoms)
+        all_atoms = [atom for atom in all_atoms if atom.value is not None]
+        if atoms_before_filter != len(all_atoms):
+            logger.info(f"Filtered out {atoms_before_filter - len(all_atoms)} Decision Atoms with null values")
+        
         # PHASE 2: TEMPLATE-BASED FILTERING - Filter/map based on document type
         if document_type or document_title:
             logger.info("PHASE 2: Template-based filtering (using document type repository)")
             filtered_atoms = self._filter_and_map_atoms(all_atoms, document_type, document_title)
+            # Final filter after template filtering (in case mapping introduced nulls)
+            filtered_atoms = [atom for atom in filtered_atoms if atom.value is not None]
             logger.info(f"PHASE 2 Complete: Filtered to {len(filtered_atoms)} relevant Decision Atoms")
             return filtered_atoms
         
-        # If no document type info, return all extracted atoms
+        # If no document type info, return all extracted atoms (already filtered for nulls)
         logger.info("No document type info available - returning all extracted atoms (no filtering)")
         return all_atoms
     
@@ -598,12 +644,23 @@ Use descriptive names based on the actual terms in the document."""
                     
                     # Get value and type
                     value = atom_data.get("value")
+                    
+                    # Skip atoms with null/None values to avoid Pydantic validation errors
+                    if value is None:
+                        logger.debug(f"Skipping Decision Atom '{atom_name}' with null value")
+                        continue
+                    
                     value_type = atom_data.get("value_type", self._infer_value_type(value))
                     confidence = float(atom_data.get("confidence", 0.8))
                     context = atom_data.get("context", clause.content[:500])  # Use provided context or clause content
                     
                     # Normalize value based on type (with enhanced monetary extraction)
                     normalized_value = self._normalize_value(value, value_type, atom_name, context)
+                    
+                    # Skip atoms where normalized value is None (normalization may have failed or value was invalid)
+                    if normalized_value is None:
+                        logger.debug(f"Skipping Decision Atom '{atom_name}' - normalized value is None (original value: {value})")
+                        continue
                     
                     # Create DecisionAtom
                     decision_atom = DecisionAtom(
@@ -953,7 +1010,11 @@ Return ONLY the JSON object, no other text."""
                         atom.metadata["currency"] = monetary_result["currency"]
                     logger.debug(f"Enhanced {atom.name} value from string: {monetary_result['value']}")
             
-            enhanced_atoms.append(atom)
+            # Only add atom if value is not None after enhancement attempts
+            if atom.value is not None:
+                enhanced_atoms.append(atom)
+            else:
+                logger.debug(f"Skipping Decision Atom '{atom.name}' - value is None after enhancement attempts")
         
         return enhanced_atoms
     

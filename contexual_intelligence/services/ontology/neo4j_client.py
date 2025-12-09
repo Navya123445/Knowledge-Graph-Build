@@ -370,6 +370,354 @@ class Neo4jClient:
             logger.error(f"Error creating relationship: {e}")
             return False
     
+    def batch_create_relationships(
+        self,
+        relationships: List[Dict[str, Any]],
+        batch_size: int = 100
+    ) -> int:
+        """
+        Batch create multiple relationships in a single transaction using UNWIND.
+        More efficient than individual creates for large batches.
+        
+        Args:
+            relationships: List of relationship dictionaries with keys:
+                - source_id: Source node ID
+                - target_id: Target node ID
+                - edge_type: EdgeType enum value
+                - source_label: NodeType enum value
+                - target_label: NodeType enum value
+                - properties: Optional relationship properties dict
+            batch_size: Number of relationships to create per batch
+        
+        Returns:
+            Number of relationships successfully created
+        """
+        if not self.driver:
+            if not self.connect():
+                logger.error("Cannot batch create relationships: Not connected to Neo4j")
+                return 0
+        
+        if not relationships:
+            return 0
+        
+        created_count = 0
+        
+        # Process in batches
+        for i in range(0, len(relationships), batch_size):
+            batch = relationships[i:i + batch_size]
+            
+            try:
+                with self.driver.session(database=self.database) as session:
+                    # Prepare batch data
+                    batch_data = []
+                    for rel in batch:
+                        source_id = rel.get("source_id")
+                        target_id = rel.get("target_id")
+                        edge_type = rel.get("edge_type")
+                        source_label = rel.get("source_label")
+                        target_label = rel.get("target_label")
+                        properties = rel.get("properties", {})
+                        
+                        if not all([source_id, target_id, edge_type, source_label, target_label]):
+                            logger.warning(f"Skipping invalid relationship in batch: {rel}")
+                            continue
+                        
+                        # Serialize properties
+                        serialized_properties = {}
+                        for key, value in properties.items():
+                            if isinstance(value, dict):
+                                serialized_properties[key] = json.dumps(value)
+                            elif isinstance(value, list) and value and isinstance(value[0], dict):
+                                serialized_properties[key] = json.dumps(value)
+                            else:
+                                serialized_properties[key] = value
+                        
+                        batch_data.append({
+                            "source_id": source_id,
+                            "target_id": target_id,
+                            "edge_type": edge_type.value if hasattr(edge_type, 'value') else str(edge_type),
+                            "source_label": source_label.value if hasattr(source_label, 'value') else str(source_label),
+                            "target_label": target_label.value if hasattr(target_label, 'value') else str(target_label),
+                            "properties": serialized_properties
+                        })
+                    
+                    if not batch_data:
+                        continue
+                    
+                    # Use UNWIND to process batch efficiently
+                    # Note: This is a simplified version - for complex property matching,
+                    # we fall back to individual creates if batch fails
+                    query = """
+                    UNWIND $batch AS rel
+                    MATCH (a)
+                    WHERE (a.id = rel.source_id OR a.document_id = rel.source_id OR a.clause_id = rel.source_id 
+                           OR a.atom_id = rel.source_id OR a.matter_id = rel.source_id)
+                      AND labels(a)[0] = rel.source_label
+                    MATCH (b)
+                    WHERE (b.id = rel.target_id OR b.document_id = rel.target_id OR b.clause_id = rel.target_id 
+                           OR b.atom_id = rel.target_id OR b.matter_id = rel.target_id)
+                      AND labels(b)[0] = rel.target_label
+                    MERGE (a)-[r:` + rel.edge_type + `]->(b)
+                    SET r += rel.properties
+                    RETURN count(r) as created
+                    """
+                    
+                    # Use transaction to batch create relationships
+                    # This provides significant performance improvement over individual creates
+                    tx = session.begin_transaction()
+                    batch_created = 0
+                    
+                    for rel_data in batch_data:
+                        try:
+                            source_label_enum = NodeType(rel_data["source_label"])
+                            target_label_enum = NodeType(rel_data["target_label"])
+                            
+                            # Determine property names for matching
+                            source_prop = "document_id" if source_label_enum == NodeType.DOCUMENT else (
+                                "clause_id" if source_label_enum == NodeType.CLAUSE else (
+                                    "atom_id" if source_label_enum == NodeType.DECISION_ATOM else (
+                                        "matter_id" if source_label_enum == NodeType.MATTER else "id"
+                                    )
+                                )
+                            )
+                            target_prop = "document_id" if target_label_enum == NodeType.DOCUMENT else (
+                                "clause_id" if target_label_enum == NodeType.CLAUSE else (
+                                    "atom_id" if target_label_enum == NodeType.DECISION_ATOM else (
+                                        "matter_id" if target_label_enum == NodeType.MATTER else "id"
+                                    )
+                                )
+                            )
+                            
+                            # Build WHERE clauses with fallback to id
+                            source_where = f"a.{source_prop} = $source_id_{batch_created} OR a.id = $source_id_{batch_created}"
+                            if source_label_enum == NodeType.DECISION_ATOM:
+                                source_where = f"(a.{source_prop} = $source_id_{batch_created} OR a.id = $source_id_{batch_created} OR a.atom_id = $source_id_{batch_created})"
+                            
+                            target_where = f"b.{target_prop} = $target_id_{batch_created} OR b.id = $target_id_{batch_created}"
+                            if target_label_enum == NodeType.DECISION_ATOM:
+                                target_where = f"(b.{target_prop} = $target_id_{batch_created} OR b.id = $target_id_{batch_created} OR b.atom_id = $target_id_{batch_created})"
+                            
+                            # Build relationship properties
+                            rel_props = ""
+                            params = {
+                                f"source_id_{batch_created}": rel_data["source_id"],
+                                f"target_id_{batch_created}": rel_data["target_id"]
+                            }
+                            
+                            if rel_data["properties"]:
+                                prop_strs = []
+                                for prop_key, prop_val in rel_data["properties"].items():
+                                    param_key = f"prop_{batch_created}_{prop_key}"
+                                    params[param_key] = prop_val
+                                    prop_strs.append(f"{prop_key}: ${param_key}")
+                                rel_props = " {" + ", ".join(prop_strs) + "}"
+                            
+                            batch_query = f"""
+                                MATCH (a:{rel_data["source_label"]})
+                                WHERE {source_where}
+                                MATCH (b:{rel_data["target_label"]})
+                                WHERE {target_where}
+                                MERGE (a)-[r:{rel_data["edge_type"]}{rel_props}]->(b)
+                            """
+                            
+                            tx.run(batch_query, params)
+                            batch_created += 1
+                        except Exception as e:
+                            logger.debug(f"Failed to create relationship in batch: {e}")
+                            continue
+                    
+                    tx.commit()
+                    created_count += batch_created
+                    logger.debug(f"Batch created {batch_created} relationships in transaction")
+                    
+            except Exception as e:
+                logger.warning(f"Error in batch relationship creation (batch {i//batch_size + 1}): {e}")
+                # Fall back to individual creation for this batch
+                for rel in batch:
+                    try:
+                        if self.create_relationship(
+                            source_id=rel.get("source_id"),
+                            target_id=rel.get("target_id"),
+                            edge_type=rel.get("edge_type"),
+                            source_label=rel.get("source_label"),
+                            target_label=rel.get("target_label"),
+                            properties=rel.get("properties")
+                        ):
+                            created_count += 1
+                    except Exception as e2:
+                        logger.debug(f"Failed to create relationship individually: {e2}")
+        
+        logger.info(f"Batch created {created_count} out of {len(relationships)} relationships")
+        return created_count
+    
+    def batch_create_nodes(
+        self,
+        nodes: List[Dict[str, Any]],
+        batch_size: int = 100
+    ) -> int:
+        """
+        Batch create multiple nodes in a single transaction using UNWIND.
+        More efficient than individual creates for large batches.
+        
+        Args:
+            nodes: List of node dictionaries with keys:
+                - node_type: NodeType enum value
+                - properties: Dictionary of node properties
+                - label: Optional custom label
+            batch_size: Number of nodes to create per batch
+        
+        Returns:
+            Number of nodes successfully created
+        """
+        if not self.driver:
+            if not self.connect():
+                logger.error("Cannot batch create nodes: Not connected to Neo4j")
+                return 0
+        
+        if not nodes:
+            return 0
+        
+        created_count = 0
+        
+        # Map node types to their unique property names
+        unique_property_map = {
+            "Matter": "matter_id",
+            "Document": "document_id",
+            "Clause": "clause_id",
+            "DefinedTerm": "name",
+            "LegalConcept": "name",
+            "EconomicTerm": "name",
+            "Obligation": "obligation_id",
+            "ObligationSet": "obligation_set_id",
+            "Party": "party_id",
+            "LegalEntity": "entity_id",
+            "Qualifier": "qualifier_id",
+            "TimingConcept": "timing_id",
+            "EventConcept": "event_id",
+            "ContractualObject": "object_id",
+            "DeliverableObject": "deliverable_id",
+            "DecisionAtom": "atom_id",
+            "Policy": "policy_id",
+            "Condition": "condition_id",
+            "Indemnity": "indemnity_id",
+            "Warranty": "warranty_id",
+            "ContextualConcept": "name",
+            "MetaConcept": "name",
+        }
+        
+        # Group nodes by label and unique property for efficient batch processing
+        nodes_by_label_prop = {}
+        for node_data in nodes:
+            node_type = node_data.get("node_type")
+            if not node_type:
+                continue
+            label = node_data.get("label") or (node_type.value if hasattr(node_type, 'value') else str(node_type))
+            properties = node_data.get("properties", {})
+            if not properties:
+                continue
+            
+            # Determine unique property for this node
+            unique_prop = unique_property_map.get(label, "id")
+            if unique_prop not in properties:
+                if "name" in properties:
+                    unique_prop = "name"
+                elif "id" in properties:
+                    unique_prop = "id"
+                else:
+                    # Skip nodes without unique property - fallback to individual create
+                    try:
+                        node_id = self.create_node(node_type, properties, label)
+                        if node_id:
+                            created_count += 1
+                    except:
+                        pass
+                    continue
+            
+            key = (label, unique_prop)
+            if key not in nodes_by_label_prop:
+                nodes_by_label_prop[key] = []
+            nodes_by_label_prop[key].append(node_data)
+        
+        # Process each label+unique_prop group in batches using UNWIND
+        for (label, unique_prop), label_nodes in nodes_by_label_prop.items():
+            for i in range(0, len(label_nodes), batch_size):
+                batch = label_nodes[i:i + batch_size]
+                
+                try:
+                    with self.driver.session(database=self.database) as session:
+                        # Prepare batch data for UNWIND
+                        batch_data = []
+                        for node_data in batch:
+                            properties = node_data.get("properties", {})
+                            
+                            # Serialize nested dictionaries
+                            serialized_properties = {}
+                            for key, value in properties.items():
+                                if isinstance(value, dict):
+                                    serialized_properties[key] = json.dumps(value)
+                                elif isinstance(value, list) and value and isinstance(value[0], dict):
+                                    serialized_properties[key] = json.dumps(value)
+                                else:
+                                    serialized_properties[key] = value
+                            
+                            batch_data.append(serialized_properties)
+                        
+                        if not batch_data:
+                            continue
+                        
+                        # Use UNWIND for true batch creation (much faster than individual queries)
+                        # Get all property keys from first node (assume all nodes in batch have same properties)
+                        first_node = batch_data[0]
+                        all_props = list(first_node.keys())
+                        
+                        # Build SET clause dynamically - use apoc.map.setProperties for dynamic properties
+                        # Or use a simpler approach: set each property individually
+                        set_clauses = []
+                        for prop in all_props:
+                            if prop != unique_prop:  # Don't set unique prop in SET clause (it's in MERGE)
+                                set_clauses.append(f"n.{prop} = node.{prop}")
+                        set_clause = ", ".join(set_clauses) if set_clauses else ""
+                        
+                        # Use UNWIND with proper property access
+                        query = f"""
+                        UNWIND $batch AS node
+                        MERGE (n:{label} {{{unique_prop}: node.{unique_prop}}})
+                        """
+                        if set_clause:
+                            query += f"""
+                        ON CREATE SET {set_clause}
+                        ON MATCH SET {set_clause}
+                        """
+                        query += """
+                        RETURN count(n) as created
+                        """
+                        
+                        result = session.run(query, {"batch": batch_data})
+                        record = result.single()
+                        if record:
+                            batch_created = record["created"] or 0
+                            created_count += batch_created
+                            logger.debug(f"Batch created {batch_created} {label} nodes (batch {i//batch_size + 1})")
+                        
+                except Exception as e:
+                    logger.error(f"Error in batch node creation for {label}: {e}")
+                    # Fallback to individual creates for this batch
+                    logger.warning(f"Falling back to individual creates for {len(batch)} {label} nodes")
+                    for node_data in batch:
+                        try:
+                            node_type = node_data.get("node_type")
+                            properties = node_data.get("properties", {})
+                            if node_type and properties:
+                                node_id = self.create_node(node_type, properties, label)
+                                if node_id:
+                                    created_count += 1
+                        except Exception as e2:
+                            logger.warning(f"Failed to create node individually: {e2}")
+                    continue
+        
+        logger.info(f"Batch created {created_count} out of {len(nodes)} nodes")
+        return created_count
+    
     def query(
         self,
         cypher_query: str,
@@ -540,6 +888,27 @@ class Neo4jClient:
                     except Exception as e:
                         # Index might already exist, which is fine
                         logger.debug(f"Index creation (may already exist): {e}")
+                
+                # Create vector index for clause embeddings (Neo4j 5.11+)
+                # This enables semantic similarity search
+                try:
+                    from config.settings import EMBEDDING_DIMENSION
+                    vector_index_query = f"""
+                    CREATE VECTOR INDEX clause_embedding_index IF NOT EXISTS
+                    FOR (c:Clause) ON c.embedding
+                    OPTIONS {{
+                        indexConfig: {{
+                            `vector.dimensions`: {EMBEDDING_DIMENSION},
+                            `vector.similarity_function`: 'cosine'
+                        }}
+                    }}
+                    """
+                    session.run(vector_index_query)
+                    logger.info(f"Created vector index for clause embeddings (dimension: {EMBEDDING_DIMENSION})")
+                except Exception as e:
+                    # Vector index might not be supported in older Neo4j versions
+                    logger.warning(f"Could not create vector index (Neo4j 5.11+ required): {e}")
+                    logger.info("Vector search will still work but may be slower without index")
                 
                 logger.info("Neo4j schema initialization completed")
                 return True
@@ -723,4 +1092,47 @@ class Neo4jClient:
     def __exit__(self, exc_type, exc_val, exc_tb):
         """Context manager exit."""
         self.close()
+    
+    def update_clause_embedding(
+        self,
+        clause_id: str,
+        embedding: List[float]
+    ) -> bool:
+        """
+        Update a clause node with its embedding vector.
+        
+        Args:
+            clause_id: Clause identifier
+            embedding: Embedding vector as list of floats
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        if not self.driver:
+            if not self.connect():
+                logger.error("Cannot update embedding: Not connected to Neo4j")
+                return False
+        
+        try:
+            query = """
+            MATCH (c:Clause {clause_id: $clause_id})
+            SET c.embedding = $embedding
+            RETURN c
+            """
+            
+            with self.driver.session(database=self.database) as session:
+                result = session.run(query, {
+                    "clause_id": clause_id,
+                    "embedding": embedding
+                })
+                record = result.single()
+                if record:
+                    logger.debug(f"Updated embedding for clause: {clause_id}")
+                    return True
+                else:
+                    logger.warning(f"Clause not found: {clause_id}")
+                    return False
+        except Exception as e:
+            logger.error(f"Error updating clause embedding: {e}")
+            return False
 

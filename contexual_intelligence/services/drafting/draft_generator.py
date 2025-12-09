@@ -136,17 +136,20 @@ class DraftGenerator:
             dependencies = self.clause_reasoner.detect_dependencies(decision_atoms)
             inconsistencies = self.clause_reasoner.detect_inconsistencies(decision_atoms)
             
-            # Step 4: Find precedent documents (using detected document type, not hardcoded)
-            logger.info(f"Finding precedent documents (type: {precedent_search_type})...")
+            # Step 4: Find precedent documents using hybrid search (structured + vector)
+            logger.info(f"Finding precedent documents (type: {precedent_search_type}) using hybrid search...")
             source_terms = [
                 {"name": atom.name, "value": atom.value}
                 for atom in decision_atoms
             ]
+            # Build query text from Decision Atoms for vector search
+            query_text = " ".join([f"{atom.name}: {atom.value}" for atom in decision_atoms])
             precedents = self.ontology_service.find_precedent_documents(
                 source_terms=source_terms,
-                document_type=precedent_search_type  # ✅ Use detected type, not hardcoded "SPA"
+                document_type=precedent_search_type,  # ✅ Use detected type, not hardcoded "SPA"
+                query_text=query_text  # Enable hybrid search
             )
-            logger.info(f"Found {len(precedents)} precedent documents")
+            logger.info(f"Found {len(precedents)} precedent documents (hybrid search)")
             
             # Step 5: Build prompt with Decision Atoms, policy constraints, and precedents
             # Use dynamic prompt builder from repository (not hardcoded methods)

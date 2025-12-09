@@ -22,11 +22,13 @@ from services.ontology.node_promotion_service import NodePromotionService
 from services.ontology.party_relationship_enhancer import PartyRelationshipEnhancer
 from services.ontology.obligation_set_creator import ObligationSetCreator
 from services.ontology.ontology_obligation_creator import OntologyObligationCreator
+from services.generation.embedding_service import EmbeddingService
 from config.schemas import Document, Clause, DecisionAtom
 from config.ontology_schema import (
     NodeType, EdgeType,
     MatterNode, DocumentNode, ClauseNode, DecisionAtomNode
 )
+from config.settings import PARALLEL_EXTRACTION, ENABLE_HYBRID_ENHANCEMENT, FAST_MODE
 import logging
 import uuid
 import re
@@ -102,6 +104,14 @@ class AutonomousGraphBuilder:
         
         # NEW: ObligationSet creator
         self.obligation_set_creator = ObligationSetCreator(neo4j_client=self.neo4j)
+        
+        # Embedding service for vector search
+        try:
+            self.embedding_service = EmbeddingService()
+            logger.info("Embedding service initialized for vector search")
+        except Exception as e:
+            logger.warning(f"Could not initialize embedding service: {e}. Vector search will be disabled.")
+            self.embedding_service = None
     
     def build_graph_from_document(
         self,
@@ -127,6 +137,7 @@ class AutonomousGraphBuilder:
             Summary dictionary with counts of created nodes and edges
         """
         logger.info(f"Building graph from document: {document.id}")
+        logger.info(f"Performance settings: FAST_MODE={FAST_MODE}, ENABLE_HYBRID_ENHANCEMENT={ENABLE_HYBRID_ENHANCEMENT}, PARALLEL_EXTRACTION={PARALLEL_EXTRACTION}")
         
         summary = {
             "nodes_created": 0,
@@ -196,6 +207,11 @@ class AutonomousGraphBuilder:
             all_extracted_nodes = []  # NEW: Collect ALL extracted nodes for hybrid enhancement
             clauses_list = []  # Store clauses for hybrid enhancement
             
+            # OPTIMIZATION: Collect all nodes and relationships for batch creation
+            nodes_to_create = []  # Collect all nodes for batch creation
+            relationships_to_create = []  # Collect all relationships for batch creation
+            embedding_tasks = []  # Collect embedding generation tasks
+            
             for clause in clauses:
                 clauses_list.append(clause)
                 # Create Clause node in Neo4j
@@ -216,167 +232,206 @@ class AutonomousGraphBuilder:
                     "metadata": {}
                 }
                 
-                clause_node_id = self.neo4j.create_node(NodeType.CLAUSE, clause_props)
+                # OPTIMIZATION: Collect for batch creation instead of individual creates
+                nodes_to_create.append({
+                    "node_type": NodeType.CLAUSE,
+                    "properties": clause_props,
+                    "label": None
+                })
                 
-                if clause_node_id:
-                    clause_nodes.append(clause)
-                    summary["nodes_created"] += 1
-                    summary["clauses_created"] += 1
-                    
-                    # NEW: Add clause to extracted nodes collection
-                    all_extracted_nodes.append({
-                        "node_type": "Clause",
-                        "name": clause.title,
-                        "id": clause.id,
+                clause_nodes.append(clause)
+                
+                # NEW: Add clause to extracted nodes collection
+                all_extracted_nodes.append({
+                    "node_type": "Clause",
+                    "name": clause.title,
+                    "id": clause.id,
+                    "clause_id": clause.id,
+                    "properties": clause_props
+                })
+                
+                # Collect DOCUMENT_HAS_CLAUSE relationship for batch creation
+                relationships_to_create.append({
+                    "source_id": document.id,
+                    "target_id": clause.id,
+                    "edge_type": EdgeType.DOCUMENT_HAS_CLAUSE,
+                    "source_label": NodeType.DOCUMENT,
+                    "target_label": NodeType.CLAUSE,
+                    "properties": {}
+                })
+                
+                # OPTIMIZATION: Collect embedding tasks for batch/parallel processing
+                if self.embedding_service:
+                    embedding_text = f"{clause.title}\n{clause.content[:2000]}"
+                    embedding_tasks.append({
                         "clause_id": clause.id,
-                        "properties": clause_props
+                        "text": embedding_text
                     })
-                    
-                    # Create DOCUMENT_HAS_CLAUSE edge
-                    self.neo4j.create_relationship(
-                        source_id=document.id,
-                        target_id=clause.id,
-                        edge_type=EdgeType.DOCUMENT_HAS_CLAUSE,
-                        source_label=NodeType.DOCUMENT,
-                        target_label=NodeType.CLAUSE
-                    )
-                    summary["edges_created"] += 1
-                    
-                    # Extract Terms from clause (qlaws-graph integration)
-                    try:
-                        terms = self._extract_terms_from_clause(clause)
-                        if terms:
-                            for term in terms:
-                                self.neo4j.add_term_to_clause(
-                                    clause_id=clause.id,
-                                    term_name=term.get('name', ''),
-                                    definition=term.get('definition')
-                                )
-                                summary["edges_created"] += 1
-                                
-                                # NEW: Add term to extracted nodes collection
-                                all_extracted_nodes.append({
-                                    "node_type": "DefinedTerm",
-                                    "name": term.get('name', ''),
-                                    "definition": term.get('definition'),
-                                    "clause_id": clause.id,
-                                    "properties": term
-                                })
-                            logger.debug(f"Extracted {len(terms)} terms from clause {clause.id}")
-                    except Exception as e:
-                        # Never fail on term extraction - continue
-                        logger.warning(f"Error extracting terms from clause {clause.id}, continuing: {e}")
-                    
-                    # Dynamic node extraction using template extractor
-                    try:
-                        dynamic_nodes = self._extract_dynamic_nodes_from_clause(
-                            clause=clause,
-                            document=document,
-                            document_type=document.document_type if hasattr(document, 'document_type') else None
-                        )
-                        if dynamic_nodes:
-                            created_count = self._create_dynamic_nodes(
-                                nodes=dynamic_nodes,
+                
+                # Extract Terms from clause (qlaws-graph integration)
+                try:
+                    terms = self._extract_terms_from_clause(clause)
+                    if terms:
+                        for term in terms:
+                            self.neo4j.add_term_to_clause(
                                 clause_id=clause.id,
-                                document_id=document.id,
-                                summary=summary
+                                term_name=term.get('name', ''),
+                                definition=term.get('definition')
                             )
+                            summary["edges_created"] += 1
                             
-                            # NEW: Add dynamic nodes to extracted nodes collection
-                            for dyn_node in dynamic_nodes:
-                                all_extracted_nodes.append({
-                                    "node_type": dyn_node.get("node_type", "Concept"),
-                                    "name": dyn_node.get("extract_name") or dyn_node.get("name") or "Unknown",
-                                    "id": dyn_node.get("id"),
-                                    "clause_id": clause.id,
-                                    "properties": dyn_node
-                                })
-                            
-                            logger.debug(f"Created {created_count} dynamic nodes from clause {clause.id}")
-                    except Exception as e:
-                        # Never fail on dynamic extraction - continue
-                        logger.warning(f"Error extracting dynamic nodes from clause {clause.id}, continuing: {e}")
-                    
-                    # Decision Atoms will be extracted in Step 5 using two-phase approach
-                    # (comprehensive extraction, then template-based filtering)
-                    
-                    # NEW: Extract Obligations from clause
-                    logger.debug(f"Extracting Obligations from clause: {clause.id}")
-                    try:
-                        obligations = self.obligation_extractor.extract_from_clause(
-                            clause=clause,
+                            # NEW: Add term to extracted nodes collection
+                            all_extracted_nodes.append({
+                                "node_type": "DefinedTerm",
+                                "name": term.get('name', ''),
+                                "definition": term.get('definition'),
+                                "clause_id": clause.id,
+                                "properties": term
+                            })
+                        logger.debug(f"Extracted {len(terms)} terms from clause {clause.id}")
+                except Exception as e:
+                    # Never fail on term extraction - continue
+                    logger.warning(f"Error extracting terms from clause {clause.id}, continuing: {e}")
+                
+                # Dynamic node extraction using template extractor
+                try:
+                    dynamic_nodes = self._extract_dynamic_nodes_from_clause(
+                        clause=clause,
+                        document=document,
+                        document_type=document.document_type if hasattr(document, 'document_type') else None
+                    )
+                    if dynamic_nodes:
+                        created_count = self._create_dynamic_nodes(
+                            nodes=dynamic_nodes,
+                            clause_id=clause.id,
                             document_id=document.id,
-                            matter_id=matter_id
+                            summary=summary
                         )
                         
-                        for obligation in obligations:
-                            # Create Obligation node
-                            obl_node_id = self.neo4j.create_node(NodeType.OBLIGATION, obligation)
-                            
-                            if obl_node_id:
-                                summary["nodes_created"] += 1
-                                summary["obligations_created"] = summary.get("obligations_created", 0) + 1
-                                
-                                # Add to extracted nodes
-                                all_extracted_nodes.append({
-                                    "node_type": "Obligation",
-                                    "name": obligation.get("name"),
-                                    "id": obligation.get("id"),
-                                    "properties": obligation
-                                })
-                                
-                                # Create relationship from clause
-                                self.neo4j.create_relationship(
-                                    source_id=clause.id,
-                                    target_id=obligation.get("id"),
-                                    edge_type=EdgeType.RELATES_TO,
-                                    source_label=NodeType.CLAUSE,
-                                    target_label=NodeType.OBLIGATION
-                                )
-                                summary["edges_created"] += 1
-                                
-                                logger.debug(f"Created Obligation: {obligation.get('name')[:50]}")
-                    except Exception as e:
-                        logger.warning(f"Error extracting obligations from clause {clause.id}, continuing: {e}")
-                    
-                    # NEW: Extract Legal Concepts from clause
-                    logger.debug(f"Extracting Legal Concepts from clause: {clause.id}")
-                    try:
-                        legal_concepts = self.legal_concept_extractor.extract_from_clause(
-                            clause=clause,
-                            document_id=document.id,
-                            matter_id=matter_id
-                        )
+                        # NEW: Add dynamic nodes to extracted nodes collection
+                        for dyn_node in dynamic_nodes:
+                            all_extracted_nodes.append({
+                                "node_type": dyn_node.get("node_type", "Concept"),
+                                "name": dyn_node.get("extract_name") or dyn_node.get("name") or "Unknown",
+                                "id": dyn_node.get("id"),
+                                "clause_id": clause.id,
+                                "properties": dyn_node
+                            })
                         
-                        for concept in legal_concepts:
-                            # Create LegalConcept node
-                            concept_node_id = self.neo4j.create_node(NodeType.LEGAL_CONCEPT, concept)
-                            
-                            if concept_node_id:
-                                summary["nodes_created"] += 1
-                                summary["legal_concepts_created"] = summary.get("legal_concepts_created", 0) + 1
-                                
-                                # Add to extracted nodes
-                                all_extracted_nodes.append({
-                                    "node_type": "LegalConcept",
-                                    "name": concept.get("name"),
-                                    "id": concept.get("id"),
-                                    "properties": concept
-                                })
-                                
-                                # Create relationship from clause
-                                self.neo4j.create_relationship(
-                                    source_id=clause.id,
-                                    target_id=concept.get("id"),
-                                    edge_type=EdgeType.REFERENCED_IN,
-                                    source_label=NodeType.CLAUSE,
-                                    target_label=NodeType.LEGAL_CONCEPT
-                                )
-                                summary["edges_created"] += 1
-                                
-                                logger.debug(f"Created LegalConcept: {concept.get('name')}")
+                        logger.debug(f"Created {created_count} dynamic nodes from clause {clause.id}")
+                except Exception as e:
+                    # Never fail on dynamic extraction - continue
+                    logger.warning(f"Error extracting dynamic nodes from clause {clause.id}, continuing: {e}")
+                
+                # Decision Atoms will be extracted in Step 5 using two-phase approach
+                # (comprehensive extraction, then template-based filtering)
+                
+                # NEW: Extract Obligations from clause
+                logger.debug(f"Extracting Obligations from clause: {clause.id}")
+                try:
+                    obligations = self.obligation_extractor.extract_from_clause(
+                        clause=clause,
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    
+                    for obligation in obligations:
+                        # OPTIMIZATION: Collect for batch creation
+                        nodes_to_create.append({
+                            "node_type": NodeType.OBLIGATION,
+                            "properties": obligation,
+                            "label": None
+                        })
+                        
+                        summary["obligations_created"] = summary.get("obligations_created", 0) + 1
+                        
+                        # Add to extracted nodes
+                        all_extracted_nodes.append({
+                            "node_type": "Obligation",
+                            "name": obligation.get("name"),
+                            "id": obligation.get("id"),
+                            "properties": obligation
+                        })
+                        
+                        # Collect relationship for batch creation
+                        relationships_to_create.append({
+                            "source_id": clause.id,
+                            "target_id": obligation.get("id"),
+                            "edge_type": EdgeType.RELATES_TO,
+                            "source_label": NodeType.CLAUSE,
+                            "target_label": NodeType.OBLIGATION,
+                            "properties": {}
+                        })
+                        
+                        logger.debug(f"Collected Obligation for batch: {obligation.get('name')[:50]}")
+                except Exception as e:
+                    logger.warning(f"Error extracting obligations from clause {clause.id}, continuing: {e}")
+                
+                # NEW: Extract Legal Concepts from clause
+                logger.debug(f"Extracting Legal Concepts from clause: {clause.id}")
+                try:
+                    legal_concepts = self.legal_concept_extractor.extract_from_clause(
+                        clause=clause,
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    
+                    for concept in legal_concepts:
+                        # OPTIMIZATION: Collect for batch creation
+                        nodes_to_create.append({
+                            "node_type": NodeType.LEGAL_CONCEPT,
+                            "properties": concept,
+                            "label": None
+                        })
+                        
+                        summary["legal_concepts_created"] = summary.get("legal_concepts_created", 0) + 1
+                        
+                        # Add to extracted nodes
+                        all_extracted_nodes.append({
+                            "node_type": "LegalConcept",
+                            "name": concept.get("name"),
+                            "id": concept.get("id"),
+                            "properties": concept
+                        })
+                        
+                        # Collect relationship for batch creation
+                        relationships_to_create.append({
+                            "source_id": clause.id,
+                            "target_id": concept.get("id"),
+                            "edge_type": EdgeType.REFERENCED_IN,
+                            "source_label": NodeType.CLAUSE,
+                            "target_label": NodeType.LEGAL_CONCEPT,
+                            "properties": {}
+                        })
+                        
+                        logger.debug(f"Collected LegalConcept for batch: {concept.get('name')}")
+                except Exception as e:
+                    logger.warning(f"Error extracting legal concepts from clause {clause.id}, continuing: {e}")
+            
+            # OPTIMIZATION: Batch create all collected nodes and relationships
+            if nodes_to_create:
+                logger.info(f"Batch creating {len(nodes_to_create)} nodes (clauses, obligations, legal concepts)...")
+                batch_created = self.neo4j.batch_create_nodes(nodes_to_create, batch_size=100)
+                summary["nodes_created"] += batch_created
+                summary["clauses_created"] = len([n for n in nodes_to_create if n["node_type"] == NodeType.CLAUSE])
+                logger.info(f"Batch created {batch_created} nodes")
+            
+            if relationships_to_create:
+                logger.info(f"Batch creating {len(relationships_to_create)} relationships...")
+                batch_created = self.neo4j.batch_create_relationships(relationships_to_create, batch_size=100)
+                summary["edges_created"] += batch_created
+                logger.info(f"Batch created {batch_created} relationships")
+            
+            # OPTIMIZATION: Batch process embeddings (can be parallelized in future)
+            if embedding_tasks and self.embedding_service:
+                logger.info(f"Generating embeddings for {len(embedding_tasks)} clauses...")
+                for task in embedding_tasks:
+                    try:
+                        embedding = self.embedding_service.generate_embedding(task["text"])
+                        self.neo4j.update_clause_embedding(task["clause_id"], embedding)
+                        logger.debug(f"Generated embedding for clause: {task['clause_id']}")
                     except Exception as e:
-                        logger.warning(f"Error extracting legal concepts from clause {clause.id}, continuing: {e}")
+                        logger.warning(f"Failed to generate embedding for clause {task['clause_id']}: {e}")
             
             # Step 5: TWO-PHASE Decision Atom Extraction (comprehensive extraction, then filtering)
             logger.info("Starting TWO-PHASE Decision Atom extraction (comprehensive extraction, then template-based filtering)")
@@ -389,13 +444,15 @@ class AutonomousGraphBuilder:
                 # Use extract_from_document which implements two-phase approach:
                 # Phase 1: Comprehensive extraction (extract everything)
                 # Phase 2: Template-based filtering (filter/map based on document type repository)
+                # Enable parallel extraction for performance (configurable via PARALLEL_EXTRACTION)
                 decision_atoms = self.decision_atom_extractor.extract_from_document(
                     document_content=document.content,
                     clauses=clauses,
                     document_id=document.id,
                     matter_id=matter_id,
                     document_type=document_type,
-                    document_title=document_title
+                    document_title=document_title,
+                    parallel=PARALLEL_EXTRACTION  # Use config setting
                 )
                 
                 # Basic policy compliance checking (placeholder - just log for now)
@@ -405,6 +462,10 @@ class AutonomousGraphBuilder:
                 
                 # Create DecisionAtom nodes (if any were extracted)
                 # It's perfectly normal for a document to have 0 Decision Atoms
+                # OPTIMIZATION: Collect Decision Atom nodes and relationships for batch creation
+                decision_atom_nodes_to_create = []
+                relationships_to_create = []
+                
                 for atom in decision_atoms:
                     try:
                         # Check for duplicate DecisionAtom before creating
@@ -414,18 +475,20 @@ class AutonomousGraphBuilder:
                             all_decision_atoms.append(atom)
                             continue
                         
-                        atom_node_id = self._create_decision_atom_node(
+                        # OPTIMIZATION: Collect node properties for batch creation instead of individual create
+                        atom_props = self._prepare_decision_atom_properties(
                             atom=atom,
                             document_id=document.id,
                             matter_id=matter_id
                         )
                         
-                        if not atom_node_id:
-                            logger.warning(f"Failed to create DecisionAtom node: {atom.atom_id} ({atom.name} = {atom.value}). Skipping relationship creation.")
-                            continue
+                        decision_atom_nodes_to_create.append({
+                            "node_type": NodeType.DECISION_ATOM,
+                            "properties": atom_props,
+                            "label": None
+                        })
                         
                         all_decision_atoms.append(atom)
-                        summary["nodes_created"] += 1
                         summary["decision_atoms_created"] += 1
                         
                         # NEW: Add decision atom to extracted nodes collection
@@ -444,61 +507,56 @@ class AutonomousGraphBuilder:
                             }
                         })
                         
+                        # Collect relationships for batch creation
                         # Create CLAUSE_HAS_DECISION_ATOM edge (only if clause_id exists and is valid)
-                        # Skip if clause_id is "document_level" or None (document-level atoms)
                         if atom.clause_id and atom.clause_id != "document_level":
-                            # Verify clause exists before creating relationship
-                            try:
-                                success = self.neo4j.create_relationship(
-                                    source_id=atom.clause_id,
-                                    target_id=atom.atom_id,
-                                    edge_type=EdgeType.CLAUSE_HAS_DECISION_ATOM,
-                                    source_label=NodeType.CLAUSE,
-                                    target_label=NodeType.DECISION_ATOM
-                                )
-                                if success:
-                                    summary["edges_created"] += 1
-                                else:
-                                    logger.debug(f"Could not create clause relationship for atom {atom.atom_id} (clause {atom.clause_id} may not exist)")
-                            except Exception as e:
-                                logger.debug(f"Could not create clause relationship for atom {atom.atom_id} (clause {atom.clause_id} may not exist): {e}")
+                            relationships_to_create.append({
+                                "source_id": atom.clause_id,
+                                "target_id": atom.atom_id,
+                                "edge_type": EdgeType.CLAUSE_HAS_DECISION_ATOM,
+                                "source_label": NodeType.CLAUSE,
+                                "target_label": NodeType.DECISION_ATOM,
+                                "properties": {}
+                            })
                         
                         # Create MATTER_HAS_DECISION_ATOM edge
                         if matter_id:
-                            try:
-                                success = self.neo4j.create_relationship(
-                                    source_id=matter_id,
-                                    target_id=atom.atom_id,
-                                    edge_type=EdgeType.MATTER_HAS_DECISION_ATOM,
-                                    source_label=NodeType.MATTER,
-                                    target_label=NodeType.DECISION_ATOM
-                                )
-                                if success:
-                                    summary["edges_created"] += 1
-                                else:
-                                    logger.warning(f"Could not create matter relationship for atom {atom.atom_id} - nodes may not exist")
-                            except Exception as e:
-                                logger.warning(f"Could not create matter relationship for atom {atom.atom_id}: {e}")
+                            relationships_to_create.append({
+                                "source_id": matter_id,
+                                "target_id": atom.atom_id,
+                                "edge_type": EdgeType.MATTER_HAS_DECISION_ATOM,
+                                "source_label": NodeType.MATTER,
+                                "target_label": NodeType.DECISION_ATOM,
+                                "properties": {}
+                            })
                         
                         # Create DOCUMENT_HAS_DECISION_ATOM edge
-                        try:
-                            success = self.neo4j.create_relationship(
-                                source_id=document.id,
-                                target_id=atom.atom_id,
-                                edge_type=EdgeType.DOCUMENT_HAS_DECISION_ATOM,
-                                source_label=NodeType.DOCUMENT,
-                                target_label=NodeType.DECISION_ATOM
-                            )
-                            if success:
-                                summary["edges_created"] += 1
-                            else:
-                                logger.warning(f"Could not create document relationship for atom {atom.atom_id} - nodes may not exist")
-                        except Exception as e:
-                            logger.warning(f"Could not create document relationship for atom {atom.atom_id}: {e}")
+                        relationships_to_create.append({
+                            "source_id": document.id,
+                            "target_id": atom.atom_id,
+                            "edge_type": EdgeType.DOCUMENT_HAS_DECISION_ATOM,
+                            "source_label": NodeType.DOCUMENT,
+                            "target_label": NodeType.DECISION_ATOM,
+                            "properties": {}
+                        })
                     except Exception as e:
                         # Never fail on DecisionAtom node creation - continue
                         logger.warning(f"Error creating DecisionAtom node for {atom.atom_id}, continuing: {e}")
                         continue
+                
+                # OPTIMIZATION: Batch create all Decision Atom nodes first
+                if decision_atom_nodes_to_create:
+                    logger.info(f"Batch creating {len(decision_atom_nodes_to_create)} Decision Atom nodes...")
+                    batch_created = self.neo4j.batch_create_nodes(decision_atom_nodes_to_create, batch_size=100)
+                    summary["nodes_created"] += batch_created
+                    logger.info(f"Batch created {batch_created} Decision Atom nodes")
+                
+                # Batch create all relationships (more efficient than individual creates)
+                if relationships_to_create:
+                    logger.info(f"Batch creating {len(relationships_to_create)} Decision Atom relationships...")
+                    batch_created = self.neo4j.batch_create_relationships(relationships_to_create, batch_size=100)
+                    summary["edges_created"] += batch_created
+                    logger.info(f"Batch created {batch_created} Decision Atom relationships")
                         
             except Exception as e:
                 # Never fail on Decision Atom extraction - continue building graph
@@ -511,115 +569,137 @@ class AutonomousGraphBuilder:
                 logger.info(f"Note: No Decision Atoms extracted - this is normal. Different documents contain different Decision Atoms.")
             
             # NEW: Stage 4.5 - Node Promotion (promote DefinedTerms to Parties, EconomicTerms, etc.)
-            try:
-                logger.info("Starting node promotion stage...")
-                logger.info(f"Calling promote_all_nodes for document_id: {document.id}")
-                promotion_summary = self.node_promotion.promote_all_nodes(
-                    document_id=document.id,
-                    document_content=document.content
-                )
-                logger.info(f"Node promotion returned: {promotion_summary}")
-                
-                summary["nodes_promoted_to_party"] = promotion_summary.get("promoted_to_party", 0)
-                summary["nodes_promoted_to_economic"] = promotion_summary.get("promoted_to_economic_term", 0)
-                summary["nodes_promoted_to_event"] = promotion_summary.get("promoted_to_event", 0)
-                summary["total_promotions"] = promotion_summary.get("total_promotions", 0)
-                
-                logger.info(f"Node promotion complete: {summary['total_promotions']} promotions " +
-                          f"(Party: {summary['nodes_promoted_to_party']}, " +
-                          f"Economic: {summary['nodes_promoted_to_economic']}, " +
-                          f"Event: {summary['nodes_promoted_to_event']})")
-                
-                # Update extracted nodes collection with promoted nodes
-                if summary['total_promotions'] > 0:
-                    # Query newly promoted nodes
-                    promoted_query = """
-                    MATCH (n)
-                    WHERE n.document_id = $document_id 
-                      AND n.promoted_from IS NOT NULL
-                    RETURN n, labels(n) as node_types
-                    """
-                    promoted_nodes = self.neo4j.query(promoted_query, {"document_id": document.id})
+            # Skip in fast mode to save time (saves ~20-30s with minimal accuracy impact)
+            if not FAST_MODE:
+                try:
+                    logger.info("Starting node promotion stage...")
+                    logger.info(f"Calling promote_all_nodes for document_id: {document.id}")
+                    promotion_summary = self.node_promotion.promote_all_nodes(
+                        document_id=document.id,
+                        document_content=document.content
+                    )
+                    logger.info(f"Node promotion returned: {promotion_summary}")
                     
-                    for record in promoted_nodes:
-                        node_data = dict(record.get("n", {}))
-                        node_types = record.get("node_types", [])
-                        all_extracted_nodes.append({
-                            "node_type": node_types[0] if node_types else "Unknown",
-                            "name": node_data.get("name", "Unknown"),
-                            "id": node_data.get("id"),
-                            "properties": node_data
-                        })
-            except Exception as e:
-                logger.warning(f"Node promotion failed (continuing): {e}")
+                    summary["nodes_promoted_to_party"] = promotion_summary.get("promoted_to_party", 0)
+                    summary["nodes_promoted_to_economic"] = promotion_summary.get("promoted_to_economic_term", 0)
+                    summary["nodes_promoted_to_event"] = promotion_summary.get("promoted_to_event", 0)
+                    summary["total_promotions"] = promotion_summary.get("total_promotions", 0)
+                    
+                    logger.info(f"Node promotion complete: {summary['total_promotions']} promotions " +
+                              f"(Party: {summary['nodes_promoted_to_party']}, " +
+                              f"Economic: {summary['nodes_promoted_to_economic']}, " +
+                              f"Event: {summary['nodes_promoted_to_event']})")
+                    
+                    # Update extracted nodes collection with promoted nodes
+                    if summary['total_promotions'] > 0:
+                        # Query newly promoted nodes
+                        promoted_query = """
+                        MATCH (n)
+                        WHERE n.document_id = $document_id 
+                          AND n.promoted_from IS NOT NULL
+                        RETURN n, labels(n) as node_types
+                        """
+                        promoted_nodes = self.neo4j.query(promoted_query, {"document_id": document.id})
+                        
+                        for record in promoted_nodes:
+                            node_data = dict(record.get("n", {}))
+                            node_types = record.get("node_types", [])
+                            all_extracted_nodes.append({
+                                "node_type": node_types[0] if node_types else "Unknown",
+                                "name": node_data.get("name", "Unknown"),
+                                "id": node_data.get("id"),
+                                "properties": node_data
+                            })
+                except Exception as e:
+                    logger.warning(f"Node promotion failed (continuing): {e}")
+            else:
+                logger.info("Skipping node promotion (FAST_MODE enabled)")
+                summary["nodes_promoted_to_party"] = 0
+                summary["nodes_promoted_to_economic"] = 0
+                summary["nodes_promoted_to_event"] = 0
+                summary["total_promotions"] = 0
             
             # NEW: Stage 4.6 - Advanced Node Extraction (ContextualConcept, ContractualObject, MetaConcept, Obligation (Ontology), ObligationSet)
-            try:
-                logger.info("Starting advanced node extraction...")
-                
-                # Extract ContextualConcepts (Jurisdiction)
-                contextual_concepts = self.advanced_node_extractor.extract_contextual_concepts(
-                    clauses=clauses_list,
-                    document_id=document.id,
-                    matter_id=matter_id
-                )
-                summary["contextual_concepts_created"] = len(contextual_concepts)
-                
-                # Extract ContractualObjects (Contract, Asset, Share)
-                contractual_objects = self.advanced_node_extractor.extract_contractual_objects(
-                    clauses=clauses_list,
-                    document_id=document.id,
-                    matter_id=matter_id
-                )
-                summary["contractual_objects_created"] = len(contractual_objects)
-                
-                # Create MetaConcepts
-                meta_concepts = self.advanced_node_extractor.create_meta_concepts(
-                    document_id=document.id,
-                    matter_id=matter_id
-                )
-                summary["meta_concepts_created"] = len(meta_concepts)
-                
-                # Extract Obligation (Ontology) nodes
-                obligation_ontology = self.advanced_node_extractor.extract_obligation_ontology_nodes(
-                    document_id=document.id,
-                    matter_id=matter_id
-                )
-                summary["obligation_ontology_created"] = len(obligation_ontology)
-                
-                # Extract ObligationSets
-                obligation_sets = self.advanced_node_extractor.extract_obligation_sets(
-                    document_id=document.id,
-                    matter_id=matter_id
-                )
-                summary["obligation_sets_created"] = len(obligation_sets)
-                
-                logger.info(f"Advanced node extraction complete: " +
-                          f"ContextualConcepts={summary['contextual_concepts_created']}, " +
-                          f"ContractualObjects={summary['contractual_objects_created']}, " +
-                          f"MetaConcepts={summary['meta_concepts_created']}, " +
-                          f"ObligationOntology={summary['obligation_ontology_created']}, " +
-                          f"ObligationSets={summary['obligation_sets_created']}")
-            except Exception as e:
-                logger.warning(f"Advanced node extraction failed (continuing): {e}")
-                import traceback
-                traceback.print_exc()
+            # Skip in fast mode to save time (saves ~60-90s with minimal accuracy impact)
+            if not FAST_MODE:
+                try:
+                    logger.info("Starting advanced node extraction...")
+                    
+                    # Extract ContextualConcepts (Jurisdiction)
+                    contextual_concepts = self.advanced_node_extractor.extract_contextual_concepts(
+                        clauses=clauses_list,
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    summary["contextual_concepts_created"] = len(contextual_concepts)
+                    
+                    # Extract ContractualObjects (Contract, Asset, Share)
+                    contractual_objects = self.advanced_node_extractor.extract_contractual_objects(
+                        clauses=clauses_list,
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    summary["contractual_objects_created"] = len(contractual_objects)
+                    
+                    # Create MetaConcepts
+                    meta_concepts = self.advanced_node_extractor.create_meta_concepts(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    summary["meta_concepts_created"] = len(meta_concepts)
+                    
+                    # Extract Obligation (Ontology) nodes
+                    obligation_ontology = self.advanced_node_extractor.extract_obligation_ontology_nodes(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    summary["obligation_ontology_created"] = len(obligation_ontology)
+                    
+                    # Extract ObligationSets
+                    obligation_sets = self.advanced_node_extractor.extract_obligation_sets(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    summary["obligation_sets_created"] = len(obligation_sets)
+                    
+                    logger.info(f"Advanced node extraction complete: " +
+                              f"ContextualConcepts={summary['contextual_concepts_created']}, " +
+                              f"ContractualObjects={summary['contractual_objects_created']}, " +
+                              f"MetaConcepts={summary['meta_concepts_created']}, " +
+                              f"ObligationOntology={summary['obligation_ontology_created']}, " +
+                              f"ObligationSets={summary['obligation_sets_created']}")
+                except Exception as e:
+                    logger.warning(f"Advanced node extraction failed (continuing): {e}")
+                    import traceback
+                    traceback.print_exc()
+            else:
+                logger.info("Skipping advanced node extraction (FAST_MODE enabled)")
+                summary["contextual_concepts_created"] = 0
+                summary["contractual_objects_created"] = 0
+                summary["meta_concepts_created"] = 0
+                summary["obligation_ontology_created"] = 0
+                summary["obligation_sets_created"] = 0
             
             # NEW: Stage 4.65 - Critical Node Extraction (extract specific nodes from reference ontology)
-            try:
-                logger.info("Starting critical node extraction...")
-                critical_summary = self.critical_node_extractor.extract_critical_nodes(
-                    clauses=clauses_list,
-                    document_id=document.id,
-                    matter_id=matter_id
-                )
-                summary["critical_nodes_extracted"] = sum(critical_summary.values())
-                
-                logger.info(f"Critical node extraction complete: {summary['critical_nodes_extracted']} nodes")
-            except Exception as e:
-                logger.warning(f"Critical node extraction failed (continuing): {e}")
-                import traceback
-                traceback.print_exc()
+            # Skip in fast mode to save time (saves ~10-15s with minimal accuracy impact)
+            if not FAST_MODE:
+                try:
+                    logger.info("Starting critical node extraction...")
+                    critical_summary = self.critical_node_extractor.extract_critical_nodes(
+                        clauses=clauses_list,
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    summary["critical_nodes_extracted"] = sum(critical_summary.values())
+                    
+                    logger.info(f"Critical node extraction complete: {summary['critical_nodes_extracted']} nodes")
+                except Exception as e:
+                    logger.warning(f"Critical node extraction failed (continuing): {e}")
+                    import traceback
+                    traceback.print_exc()
+            else:
+                logger.info("Skipping critical node extraction (FAST_MODE enabled)")
+                summary["critical_nodes_extracted"] = 0
             
             # NEW: Stage 4.75 - Party Relationship Enhancement (Seller/Buyer specific relationships)
             try:
@@ -640,69 +720,132 @@ class AutonomousGraphBuilder:
             # all document types (M&A, Venture Capital, Commercial, Employment, etc.)
             
             # NEW: Stage 4.85 - Ontology-Level Obligation Creation (PaymentObligation, TransferObligation)
-            try:
-                if summary.get('obligations_created', 0) > 0:
-                    logger.info("Starting ontology-level Obligation creation...")
-                    ontology_obl_summary = self.ontology_obligation_creator.create_ontology_obligations(document.id)
-                    
-                    summary["ontology_obligations_created"] = (
-                        (1 if ontology_obl_summary.get("payment_obligation_created") else 0) +
-                        (1 if ontology_obl_summary.get("transfer_obligation_created") else 0)
-                    )
-                    summary["ontology_obligations_linked"] = ontology_obl_summary.get("obligations_linked", 0)
-                    
-                    logger.info(f"Ontology Obligation creation complete: {summary['ontology_obligations_created']} obligations, " +
-                              f"{summary['ontology_obligations_linked']} instances linked")
-            except Exception as e:
-                logger.warning(f"Ontology Obligation creation failed (continuing): {e}")
+            # Skip in fast mode to save time (saves ~5-10s with minimal accuracy impact)
+            if not FAST_MODE:
+                try:
+                    if summary.get('obligations_created', 0) > 0:
+                        logger.info("Starting ontology-level Obligation creation...")
+                        ontology_obl_summary = self.ontology_obligation_creator.create_ontology_obligations(document.id)
+                        
+                        summary["ontology_obligations_created"] = (
+                            (1 if ontology_obl_summary.get("payment_obligation_created") else 0) +
+                            (1 if ontology_obl_summary.get("transfer_obligation_created") else 0)
+                        )
+                        summary["ontology_obligations_linked"] = ontology_obl_summary.get("obligations_linked", 0)
+                        
+                        logger.info(f"Ontology Obligation creation complete: {summary['ontology_obligations_created']} obligations, " +
+                                  f"{summary['ontology_obligations_linked']} instances linked")
+                except Exception as e:
+                    logger.warning(f"Ontology Obligation creation failed (continuing): {e}")
+            else:
+                logger.info("Skipping ontology-level Obligation creation (FAST_MODE enabled)")
+                summary["ontology_obligations_created"] = 0
+                summary["ontology_obligations_linked"] = 0
             
             # NEW: Stage 4.9 - ObligationSet Creation
-            try:
-                if summary.get('obligations_created', 0) > 0:
-                    logger.info("Starting ObligationSet creation...")
-                    oblset_summary = self.obligation_set_creator.create_obligation_sets(document.id)
-                    
-                    summary["obligation_sets_created"] = (
-                        (1 if oblset_summary.get("seller_obligation_set") else 0) +
-                        (1 if oblset_summary.get("buyer_obligation_set") else 0)
-                    )
-                    summary["obligations_grouped"] = oblset_summary.get("obligations_grouped", 0)
-                    
-                    logger.info(f"ObligationSet creation complete: {summary['obligation_sets_created']} sets, " +
-                              f"{summary['obligations_grouped']} obligations grouped")
-            except Exception as e:
-                logger.warning(f"ObligationSet creation failed (continuing): {e}")
+            # Skip in fast mode to save time (saves ~5-10s with minimal accuracy impact)
+            if not FAST_MODE:
+                try:
+                    if summary.get('obligations_created', 0) > 0:
+                        logger.info("Starting ObligationSet creation...")
+                        oblset_summary = self.obligation_set_creator.create_obligation_sets(document.id)
+                        
+                        summary["obligation_sets_created"] = (
+                            (1 if oblset_summary.get("seller_obligation_set") else 0) +
+                            (1 if oblset_summary.get("buyer_obligation_set") else 0)
+                        )
+                        summary["obligations_grouped"] = oblset_summary.get("obligations_grouped", 0)
+                        
+                        logger.info(f"ObligationSet creation complete: {summary['obligation_sets_created']} sets, " +
+                                  f"{summary['obligations_grouped']} obligations grouped")
+                except Exception as e:
+                    logger.warning(f"ObligationSet creation failed (continuing): {e}")
+            else:
+                logger.info("Skipping ObligationSet creation (FAST_MODE enabled)")
+                summary["obligation_sets_created"] = 0
+                summary["obligations_grouped"] = 0
             
             # NEW: Stage 5 - Hybrid Enhancement (LLM-based relationship inference and ontology-aware node creation)
-            try:
-                logger.info("Starting hybrid enhancement stage...")
-                logger.info(f"Passing {len(all_extracted_nodes)} nodes to hybrid enhancement (Clauses, Terms, Dynamic nodes, DecisionAtoms)")
-                
-                hybrid_summary = self._apply_hybrid_enhancement(
-                    document=document,
-                    matter_id=matter_id,
-                    existing_nodes=all_extracted_nodes,  # Pass ALL extracted nodes, not just DecisionAtoms
-                    clauses=clauses_list
-                )
-                
-                # Merge hybrid results into summary
-                summary["hybrid_nodes_created"] = hybrid_summary.get("nodes_created", 0)
-                summary["hybrid_edges_created"] = hybrid_summary.get("edges_created", 0)
-                summary["validation_accuracy"] = hybrid_summary.get("validation_accuracy", 0.0)
-                summary["total_nodes"] = summary["nodes_created"] + summary["hybrid_nodes_created"]
-                summary["total_edges"] = summary["edges_created"] + summary["hybrid_edges_created"]
-                
-                logger.info(f"Hybrid enhancement complete: +{summary['hybrid_nodes_created']} nodes, +{summary['hybrid_edges_created']} relationships")
-                if summary.get("validation_accuracy", 0) > 0:
-                    logger.info(f"Validation accuracy: {summary['validation_accuracy']:.2%}")
-            except Exception as e:
-                logger.warning(f"Hybrid enhancement failed (continuing with basic graph): {e}")
+            # Skip in fast mode or if disabled via config (saves ~30s with minimal accuracy impact)
+            enable_hybrid = ENABLE_HYBRID_ENHANCEMENT and not FAST_MODE
+            logger.info(f"Performance config: ENABLE_HYBRID_ENHANCEMENT={ENABLE_HYBRID_ENHANCEMENT}, FAST_MODE={FAST_MODE}, enable_hybrid={enable_hybrid}")
+            if enable_hybrid:
+                try:
+                    logger.info("Starting hybrid enhancement stage...")
+                    logger.info(f"Passing {len(all_extracted_nodes)} nodes to hybrid enhancement (Clauses, Terms, Dynamic nodes, DecisionAtoms)")
+                    
+                    hybrid_summary = self._apply_hybrid_enhancement(
+                        document=document,
+                        matter_id=matter_id,
+                        existing_nodes=all_extracted_nodes,  # Pass ALL extracted nodes, not just DecisionAtoms
+                        clauses=clauses_list
+                    )
+                    
+                    # Merge hybrid results into summary
+                    summary["hybrid_nodes_created"] = hybrid_summary.get("nodes_created", 0)
+                    summary["hybrid_edges_created"] = hybrid_summary.get("edges_created", 0)
+                    summary["validation_accuracy"] = hybrid_summary.get("validation_accuracy", 0.0)
+                    summary["total_nodes"] = summary["nodes_created"] + summary["hybrid_nodes_created"]
+                    summary["total_edges"] = summary["edges_created"] + summary["hybrid_edges_created"]
+                    
+                    logger.info(f"Hybrid enhancement complete: +{summary['hybrid_nodes_created']} nodes, +{summary['hybrid_edges_created']} relationships")
+                    if summary.get("validation_accuracy", 0) > 0:
+                        logger.info(f"Validation accuracy: {summary['validation_accuracy']:.2%}")
+                except Exception as e:
+                    logger.warning(f"Hybrid enhancement failed (continuing with basic graph): {e}")
+            else:
+                logger.info("Skipping hybrid enhancement (disabled via config or fast mode)")
+                summary["hybrid_nodes_created"] = 0
+                summary["hybrid_edges_created"] = 0
+                summary["total_nodes"] = summary["nodes_created"]
+                summary["total_edges"] = summary["edges_created"]
             
             return summary
             
         except Exception as e:
             logger.error(f"Error building graph from document: {e}", exc_info=True)
             return summary
+    
+    def _prepare_decision_atom_properties(
+        self,
+        atom: DecisionAtom,
+        document_id: str,
+        matter_id: Optional[str]
+    ) -> Dict[str, Any]:
+        """
+        Prepare DecisionAtom properties for batch node creation.
+        
+        Args:
+            atom: DecisionAtom object
+            document_id: Document identifier
+            matter_id: Optional matter identifier
+        
+        Returns:
+            Dictionary of node properties
+        """
+        # Serialize metadata as JSON string for Neo4j storage
+        import json
+        metadata_str = json.dumps(atom.metadata) if isinstance(atom.metadata, dict) else str(atom.metadata)
+        
+        atom_props = {
+            "id": atom.atom_id,
+            "atom_id": atom.atom_id,
+            "name": atom.name,
+            "value": str(atom.value),  # Convert to string for Neo4j
+            "value_type": atom.value_type,
+            "source_type": atom.source_type,
+            "source_ref": atom.source_ref,
+            "confidence_score": atom.confidence_score,
+            "matter_id": matter_id,
+            "document_id": document_id,  # Add document_id for direct querying
+            "clause_id": atom.clause_id,
+            "tenant_id": atom.tenant_id,
+            "created_at": atom.created_at.isoformat() if hasattr(atom.created_at, 'isoformat') else str(atom.created_at),
+            "updated_at": atom.updated_at.isoformat() if hasattr(atom.updated_at, 'isoformat') else str(atom.updated_at),
+            "metadata": metadata_str  # Store as JSON string
+        }
+        
+        return atom_props
     
     def _create_decision_atom_node(
         self,
@@ -711,7 +854,7 @@ class AutonomousGraphBuilder:
         matter_id: Optional[str]
     ) -> Optional[str]:
         """
-        Create DecisionAtom node in Neo4j.
+        Create DecisionAtom node in Neo4j (legacy method - kept for compatibility).
         
         Args:
             atom: DecisionAtom object
@@ -722,28 +865,7 @@ class AutonomousGraphBuilder:
             Node ID if successful, None otherwise
         """
         try:
-            # Serialize metadata as JSON string for Neo4j storage
-            import json
-            metadata_str = json.dumps(atom.metadata) if isinstance(atom.metadata, dict) else str(atom.metadata)
-            
-            atom_props = {
-                "id": atom.atom_id,
-                "atom_id": atom.atom_id,
-                "name": atom.name,
-                "value": str(atom.value),  # Convert to string for Neo4j
-                "value_type": atom.value_type,
-                "source_type": atom.source_type,
-                "source_ref": atom.source_ref,
-                "confidence_score": atom.confidence_score,
-                "matter_id": matter_id,
-                "document_id": document_id,  # Add document_id for direct querying
-                "clause_id": atom.clause_id,
-                "tenant_id": atom.tenant_id,
-                "created_at": atom.created_at.isoformat() if hasattr(atom.created_at, 'isoformat') else str(atom.created_at),
-                "updated_at": atom.updated_at.isoformat() if hasattr(atom.updated_at, 'isoformat') else str(atom.updated_at),
-                "metadata": metadata_str  # Store as JSON string
-            }
-            
+            atom_props = self._prepare_decision_atom_properties(atom, document_id, matter_id)
             node_id = self.neo4j.create_node(NodeType.DECISION_ATOM, atom_props)
             
             if node_id:
