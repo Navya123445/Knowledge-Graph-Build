@@ -25,9 +25,12 @@ from services.matter.matter_service import MatterService
 from services.matter.document_service import DocumentService
 from services.ontology.ontology_service import OntologyService
 from services.ontology.graph_builder import AutonomousGraphBuilder
+from services.ontology.neo4j_client import Neo4jClient
 from services.ingestion.document_ingestion_service import DocumentIngestionService
 from services.drafting.draft_generator import DraftGenerator
 from services.drafting.ripple_change_service import RippleChangeService
+from services.drafting.clause_agent import ClauseAgent
+from services.clause_repository import ClauseRepository
 from services.provenance.provenance_service import ProvenanceService
 from config.schemas import DecisionAtom
 from config.ontology_schema import MatterNode, DocumentNode
@@ -116,6 +119,17 @@ class GenerateDraftResponse(BaseModel):
     draft_text: str
     decision_atoms_used: List[Dict[str, Any]]
     metadata: Dict[str, Any]
+
+
+class GenerateClauseRequest(BaseModel):
+    clause_type: str = "indemnity_cap"  # Default to indemnity clause type
+
+
+class GenerateClauseResponse(BaseModel):
+    draft_text: str
+    prompt: str
+    metadata: Dict[str, Any]
+    llm_success: bool  # True if LLM generation succeeded, False if fallback used
 
 
 class UpdateDecisionAtomRequest(BaseModel):
@@ -696,6 +710,129 @@ async def generate_indemnity_draft(
     except Exception as e:
         logger.error(f"Error generating draft: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error generating draft: {str(e)}")
+
+
+@app.post("/matters/{matter_id}/clauses/draft", response_model=GenerateClauseResponse,
+    dependencies=[Depends(require_permission("draft.generate"))])
+async def generate_clause_draft(
+    matter_id: str,
+    request: GenerateClauseRequest,
+    user_context: dict = Depends(get_authenticated_user)
+):
+    """
+    Generate a single clause using RAG-style prompt building.
+    
+    This endpoint uses ClauseAgent to:
+    1. Retrieve decision atoms (deal facts) from Neo4j for the matter
+    2. Retrieve precedent clauses of the specified type
+    3. Build a RAG prompt combining both
+    4. Generate the clause using LLM (or return prompt + placeholder if LLM fails)
+    
+    Requires: draft.generate permission
+    
+    Returns:
+    - draft_text: Generated clause text (or placeholder if LLM quota exceeded)
+    - prompt: The RAG prompt that was built
+    - metadata: Processing metadata (decision atoms, precedents, etc.)
+    - llm_success: True if LLM generation succeeded, False if fallback was used
+    """
+    try:
+        tenant_id = str(user_context["tenant_id"])
+        user_id = str(user_context["user_id"])
+        
+        # Verify matter belongs to user's tenant
+        matter = matter_service.get_matter(matter_id, tenant_id=tenant_id)
+        if not matter or matter.tenant_id != tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: Matter not found or belongs to different tenant"
+            )
+        
+        logger.info(f"Generating {request.clause_type} clause for matter: {matter_id} by user: {user_id}")
+        
+        # Initialize ClauseAgent with Neo4jClient (respects tenant isolation via Neo4jClient)
+        neo4j_client = Neo4jClient()
+        clause_repository = ClauseRepository(neo4j_client)
+        clause_agent = ClauseAgent(clause_repository=clause_repository)
+        
+        # Step 1: Process clause (get decision atoms, precedents, build prompt)
+        prompt, metadata = clause_agent.process_clause(
+            matter_id=matter_id,
+            clause_type=request.clause_type
+        )
+        
+        # Step 2: Try to generate clause using LLM
+        llm_success = False
+        draft_text = ""
+        error_message = None
+        
+        try:
+            draft_text = clause_agent.generate_clause(prompt, max_tokens=2000)
+            llm_success = True
+            logger.info(f"✅ Successfully generated clause using LLM ({len(draft_text)} characters)")
+        except Exception as llm_error:
+            # Handle LLM errors gracefully (quota exceeded, API errors, etc.)
+            error_message = str(llm_error)
+            error_type = type(llm_error).__name__
+            
+            logger.warning(
+                f"LLM generation failed (type: {error_type}, error: {error_message}). "
+                f"Returning prompt + placeholder draft."
+            )
+            
+            # Check if it's a quota/rate limit error
+            is_quota_error = (
+                "quota" in error_message.lower() or
+                "rate limit" in error_message.lower() or
+                "rate_limit" in error_message.lower() or
+                "insufficient_quota" in error_message.lower()
+            )
+            
+            # Create placeholder draft
+            clause_type_display = request.clause_type.replace('_', ' ').title()
+            placeholder = f"""# {clause_type_display} Clause (Placeholder)
+
+**Note**: LLM generation was unavailable (Error: {error_type}). 
+Please use the prompt and metadata provided to generate this clause manually or retry when LLM service is available.
+
+## Placeholder Clause Structure
+
+Based on the decision atoms and precedents retrieved:
+
+1. **Key Terms**: {', '.join(metadata.get('decision_atom_keys', [])[:5]) if metadata.get('decision_atom_keys') else 'None'}
+2. **Precedents Referenced**: {len(metadata.get('precedent_ids', []))} precedent clause(s)
+3. **Decision Atoms Used**: {metadata.get('num_decision_atoms', 0)} atom(s)
+
+**To generate the actual clause:**
+- Use the provided prompt with an LLM service
+- Reference the precedent clauses in the metadata
+- Incorporate the decision atoms listed above
+
+**Error Details**: {error_message}
+"""
+            draft_text = placeholder
+            llm_success = False
+        
+        # Step 3: Return response
+        return GenerateClauseResponse(
+            draft_text=draft_text,
+            prompt=prompt,
+            metadata={
+                **metadata,
+                "matter_id": matter_id,
+                "clause_type": request.clause_type,
+                "tenant_id": tenant_id,
+                "generated_by": user_id,
+                "llm_error": error_message if not llm_success else None
+            },
+            llm_success=llm_success
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error generating clause draft: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error generating clause draft: {str(e)}")
 
 
 # ============================================================================
