@@ -1,8 +1,16 @@
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
-# Load environment variables from .env file
-load_dotenv()
+# Load environment variables from .env file in root folder
+# Get the root folder (parent of contexual_intelligence)
+root_dir = Path(__file__).parent.parent.parent
+env_file = root_dir / ".env"
+if env_file.exists():
+    load_dotenv(env_file, override=True)
+else:
+    # Fallback: try current directory
+    load_dotenv()
 
 # ============================================================================
 # OAuth Scopes
@@ -155,9 +163,25 @@ REQUEST_TIMEOUT = int(os.getenv('REQUEST_TIMEOUT', '60'))  # Request timeout in 
 
 # Performance Optimization Settings
 PARALLEL_EXTRACTION = os.getenv('PARALLEL_EXTRACTION', 'true').lower() == 'true'  # Enable parallel Decision Atom extraction
-EXTRACTION_MAX_WORKERS = int(os.getenv('EXTRACTION_MAX_WORKERS', '5'))  # Number of parallel workers for extraction
-ENABLE_HYBRID_ENHANCEMENT = os.getenv('ENABLE_HYBRID_ENHANCEMENT', 'true').lower() == 'true'  # Enable hybrid graph enhancement
-FAST_MODE = os.getenv('FAST_MODE', 'false').lower() == 'true'  # Fast mode: skip hybrid enhancement, use parallel extraction
+EXTRACTION_MAX_WORKERS = int(os.getenv('EXTRACTION_MAX_WORKERS', '15'))  # Number of parallel workers for extraction (increased for performance)
+ENABLE_HYBRID_ENHANCEMENT = os.getenv('ENABLE_HYBRID_ENHANCEMENT', 'false').lower() == 'true'  # Enable hybrid graph enhancement (disabled by default for speed)
+FAST_MODE = os.getenv('FAST_MODE', 'true').lower() == 'true'  # Fast mode: skip hybrid enhancement, use parallel extraction (enabled by default)
+
+# ============================================================================
+# OCR Enhancement Configuration
+# ============================================================================
+ENABLE_OCR_CORRECTION = os.getenv('ENABLE_OCR_CORRECTION', 'true').lower() == 'true'  # Enable OCR error correction
+ENABLE_LLM_OCR_CORRECTION = os.getenv('ENABLE_LLM_OCR_CORRECTION', 'true').lower() == 'true'  # Enable LLM-based OCR correction for complex garbled text
+OCR_QUALITY_THRESHOLD = float(os.getenv('OCR_QUALITY_THRESHOLD', '0.3'))  # Threshold for detecting poor OCR quality (0.0-1.0, lower = more strict)
+LLM_OCR_CORRECTION_MAX_CHUNK_SIZE = int(os.getenv('LLM_OCR_CORRECTION_MAX_CHUNK_SIZE', '2000'))  # Max characters per LLM correction chunk
+LLM_OCR_CORRECTION_BATCH_SIZE = int(os.getenv('LLM_OCR_CORRECTION_BATCH_SIZE', '5'))  # Number of garbled phrases to correct per LLM call
+
+# OCR Engine Configuration (EasyOCR - Free, Offline)
+ENABLE_OCR_EXTRACTION = os.getenv('ENABLE_OCR_EXTRACTION', 'true').lower() == 'true'  # Enable OCR extraction for image-based PDFs
+AUTO_DETECT_PDF_TYPE = os.getenv('AUTO_DETECT_PDF_TYPE', 'true').lower() == 'true'  # Automatically detect if PDF is image-based
+OCR_DPI = int(os.getenv('OCR_DPI', '300'))  # DPI for OCR image processing (higher = better quality, slower)
+OCR_LANGUAGES = os.getenv('OCR_LANGUAGES', 'en').split(',')  # EasyOCR languages (comma-separated: en,fr,es, etc.)
+OCR_GPU = os.getenv('OCR_GPU', 'false').lower() == 'true'  # Use GPU for EasyOCR (faster, requires CUDA)
 
 # ============================================================================
 # Validation Functions

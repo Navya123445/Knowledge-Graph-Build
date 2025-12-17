@@ -47,8 +47,11 @@ except ImportError:
             return DummyProcess()
     psutil = DummyPsutil()
 
-# Add project root to path
-project_root = Path(__file__).parent
+# Get script location and project root
+script_dir = Path(__file__).parent
+project_root = script_dir / "contexual_intelligence"
+
+# Add contexual_intelligence to path for imports
 sys.path.insert(0, str(project_root))
 
 # Try importing dependencies with helpful error messages
@@ -57,11 +60,13 @@ try:
     from services.ontology.graph_builder import AutonomousGraphBuilder
     from services.drafting.draft_generator import DraftGenerator
     from services.ontology.ontology_service import OntologyService
+    # Import from root-level script (now in same directory)
+    sys.path.insert(0, str(script_dir))
     from export_graph_to_csv import export_graph_to_csv
 except ImportError as e:
     print(f"❌ Missing dependencies: {e}", file=sys.stderr)
     print("Please install requirements: pip install -r requirements.txt", file=sys.stderr)
-    print("Or install specific packages: pip install pdfplumber python-docx PyPDF2 neo4j openai PyYAML", file=sys.stderr)
+    print("Or install specific packages: pip install PyMuPDF pdfplumber python-docx PyPDF2 neo4j openai PyYAML", file=sys.stderr)
     sys.exit(1)
 
 # Setup detailed logging with timestamped log file
@@ -94,6 +99,27 @@ file_handler.setFormatter(detailed_formatter)
 console_handler = logging.StreamHandler(sys.stdout)
 console_handler.setLevel(logging.INFO)
 console_handler.setFormatter(console_formatter)
+
+# Filter out verbose debug messages from console
+class ConsoleFilter(logging.Filter):
+    def filter(self, record):
+        # Filter out verbose debug messages
+        if record.levelno == logging.DEBUG:
+            # Only show important debug messages
+            if any(keyword in record.getMessage() for keyword in [
+                "Query took", "took", "Duration:", "completed in"
+            ]):
+                return True
+            return False
+        # Filter out internal logging noise
+        msg = record.getMessage()
+        if any(skip in msg for skip in [
+            "self.logger.", "Message:", "logger.info(f", "logger.debug(f"
+        ]):
+            return False
+        return True
+
+console_handler.addFilter(ConsoleFilter())
 
 # Clear existing handlers and add new ones
 root_logger.handlers.clear()
@@ -144,6 +170,10 @@ class PipelineTimer:
         self.substeps: List[Dict[str, Any]] = []
         self.start_memory = None
         self.end_memory = None
+        # Extract stage number from stage_name (e.g., "STAGE 1: Document Ingestion" -> "1")
+        import re
+        match = re.search(r'STAGE (\d+):', stage_name)
+        self.stage_num = match.group(1) if match else "?"
     
     def __enter__(self):
         self.start_time = time.time()
@@ -159,7 +189,7 @@ class PipelineTimer:
         memory_delta = self.end_memory - self.start_memory
         status = "✅" if exc_type is None else "❌"
         
-        self.logger.info(f"{status} COMPLETED: {self.stage_name} (Duration: {self.duration:.2f}s)")
+        self.logger.info(f"{status} COMPLETED: STAGE {self.stage_num}: {self.stage_name} (Duration: {self.duration:.2f}s)")
         self.logger.info(f"   Memory: {self.start_memory:.1f} MB → {self.end_memory:.1f} MB (Δ{memory_delta:+.1f} MB)")
         self.logger.info(f"   CPU: {self.monitor.get_cpu_percent():.1f}%")
         
@@ -235,7 +265,8 @@ class PipelineTimer:
 def test_document_pipeline(
     document_path: str,
     matter_id: Optional[str] = None,
-    tenant_id: str = "test_tenant"
+    tenant_id: str = "test_tenant",
+    progress_tracker: Optional[Any] = None
 ) -> dict:
     """
     Run full pipeline on any document with detailed timing, logging, and performance monitoring.
@@ -298,7 +329,8 @@ def test_document_pipeline(
                 document = ingestion_service.ingest_document(
                     file_path=document_path,
                     matter_id=matter_id,
-                    tenant_id=tenant_id
+                    tenant_id=tenant_id,
+                    progress_tracker=progress_tracker
                 )
                 parse_duration = time.time() - parse_start
                 logger.debug(f"      PDF parsing took {parse_duration:.2f}s")
@@ -343,8 +375,12 @@ def test_document_pipeline(
                 logger.debug(f"      Graph construction completed in {graph_duration:.2f}s")
             
             logger.info(f"✅ Graph built successfully")
-            logger.info(f"   - Nodes created: {graph_summary.get('nodes_created', 0)}")
-            logger.info(f"   - Edges created: {graph_summary.get('edges_created', 0)}")
+            # Use total_nodes if available (includes hybrid nodes), otherwise fallback to nodes_created
+            total_nodes = graph_summary.get('total_nodes', graph_summary.get('nodes_created', 0))
+            hybrid_nodes = graph_summary.get('hybrid_nodes_created', 0)
+            basic_nodes = graph_summary.get('nodes_created', 0)
+            logger.info(f"   - Nodes created: {total_nodes} (basic: {basic_nodes}, hybrid: {hybrid_nodes})")
+            logger.info(f"   - Edges created: {graph_summary.get('total_edges', graph_summary.get('edges_created', 0))}")
             logger.info(f"   - Clauses: {graph_summary.get('clauses_created', 0)}")
             logger.info(f"   - Decision Atoms: {graph_summary.get('decision_atoms_created', 0)}")
             
@@ -592,15 +628,57 @@ def main():
         print("\nUsage:")
         print(f"  python {sys.argv[0]} <document_path> [matter_id]")
         print("\nExample:")
-        print(f'  python {sys.argv[0]} "test_docs/QLaws - Venture Term Sheet (sample).pdf" test_venture_001')
+        print(f'  python {sys.argv[0]} "test_docs/LOI - Zephyr.pdf" zephyr_loi_test_001')
         sys.exit(1)
     
-    document_path = sys.argv[1]
-    matter_id = sys.argv[2] if len(sys.argv) > 2 else None
+    # Handle paths with spaces - PowerShell/opentelemetry-instrument may split them
+    # Try to reconstruct the path by joining args until we find a .pdf or .docx
+    document_path = None
+    matter_id = None
     
-    # Convert to absolute path if relative
+    # Strategy: Look for file extension to find where path ends
+    for i in range(1, len(sys.argv)):
+        arg = sys.argv[i]
+        # Check if this arg ends with a file extension
+        if any(arg.lower().endswith(ext) for ext in ['.pdf', '.docx', '.doc', '.txt']):
+            # Reconstruct path from args 1 to i+1
+            document_path = ' '.join(sys.argv[1:i+1])
+            # Next arg (if exists) is matter_id
+            matter_id = sys.argv[i+1] if len(sys.argv) > i+1 else None
+            break
+    
+    # Fallback: if no extension found, use first arg as path
+    if document_path is None:
+        document_path = sys.argv[1]
+        matter_id = sys.argv[2] if len(sys.argv) > 2 else None
+    
+    # Convert to absolute path if relative (relative to script directory, not project_root)
     if not os.path.isabs(document_path):
-        document_path = os.path.join(project_root, document_path)
+        # Try relative to script directory first (where test_docs is)
+        potential_path = script_dir / document_path
+        if potential_path.exists():
+            document_path = str(potential_path)
+        else:
+            # Fallback to project_root
+            document_path = str(project_root / document_path)
+    
+    # Normalize path (handle forward/backward slashes, remove quotes if present)
+    document_path = os.path.normpath(document_path.strip('"\''))
+    
+    # Verify file exists
+    if not os.path.exists(document_path):
+        logger.error(f"❌ Document not found: {document_path}")
+        logger.error(f"   Arguments received: {sys.argv[1:]}")
+        logger.error(f"   Reconstructed path: {document_path}")
+        logger.error(f"   Script directory: {script_dir}")
+        logger.error(f"   Project root: {project_root}")
+        # Try to find similar files
+        test_docs_dir = script_dir / "test_docs"
+        if test_docs_dir.exists():
+            logger.error(f"   Available files in test_docs/:")
+            for f in sorted(test_docs_dir.glob("*.pdf")):
+                logger.error(f"     - {f.name}")
+        sys.exit(1)
     
     results = test_document_pipeline(document_path, matter_id)
     

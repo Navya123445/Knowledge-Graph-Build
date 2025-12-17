@@ -65,6 +65,26 @@ class DecisionAtomExtractor:
         """
         logger.debug(f"Extracting Decision Atoms from clause: {clause.id} (type: {clause.clause_type})")
         
+        # OPTIMIZATION: Early exit for clauses that are too short or don't contain decision atom indicators
+        # Skip clauses that are very short (< 100 chars) - too short to contain meaningful decision atoms
+        clause_content = clause.content if hasattr(clause, 'content') else str(clause)
+        if len(clause_content) < 100:  # Increased from 50 to 100 for better filtering
+            logger.debug(f"Skipping very short clause {clause.id} (< 100 chars) - unlikely to contain decision atoms")
+            return []
+        
+        # ENHANCED heuristic: skip clauses without numbers, percentages, dates, or key decision terms
+        # This filters out purely descriptive clauses that rarely contain decision atoms
+        has_numbers = bool(re.search(r'\d+', clause_content))
+        has_key_terms = bool(re.search(r'\b(?:percent|%|amount|price|date|days|months|years|cap|basket|survival|escrow|indemnity|warranty|representation|purchase|closing|payment|fee|cost|value|threshold|limit|maximum|minimum)\b', clause_content, re.IGNORECASE))
+        
+        # Additional check: skip very short clauses or clauses that are just definitions/descriptions
+        # Clauses with decision atoms typically have actionable language
+        has_action_terms = bool(re.search(r'\b(?:shall|must|will|may|should|required|obligated|entitled|permitted|prohibited)\b', clause_content, re.IGNORECASE))
+        
+        if not (has_numbers or has_key_terms or has_action_terms):
+            logger.debug(f"Skipping clause {clause.id} - no decision atom indicators detected")
+            return []
+        
         # Build extraction prompt based on clause type and document type
         prompt = self._build_extraction_prompt(clause, document_type, document_title)
         
@@ -91,15 +111,44 @@ INVALID FORMATS (DO NOT USE):
 Return ONLY the JSON object starting with { and ending with }."""
             
             # Call LLM for extraction
-            # Call LLM for extraction
+            # OPTIMIZATION: Reduced max_tokens for faster responses, but ensure it's enough for reasonable responses
+            # Limit to prevent extremely long responses that cause parsing issues
             response = self.llm_service.generate_text(
                 prompt=prompt,
                 system_prompt=system_prompt,
-                max_tokens=3000
+                max_tokens=1500  # Reduced to prevent overly long responses that cause parsing issues
             )
             
-            # Debug: Log FULL LLM response for troubleshooting
-            logger.info(f"LLM response (full, {len(response)} chars):\n{response}")
+            # OPTIMIZATION: Truncate response if it's suspiciously long (likely contains errors or too many atoms)
+            # But preserve JSON structure when truncating
+            if len(response) > 5000:
+                logger.warning(f"LLM response very long ({len(response)} chars), may contain errors. Truncating intelligently.")
+                # Try to extract just the JSON part and truncate at a valid JSON boundary
+                json_start = response.find('{"decision_atoms')
+                if json_start >= 0:
+                    json_part = response[json_start:]
+                    # Find a good truncation point: end of a complete decision atom object
+                    # Look for "}" followed by "," or "]" within first 5000 chars
+                    truncate_pos = 5000
+                    for i in range(4000, min(5000, len(json_part))):
+                        # Look for pattern: },\n or },\r\n (end of atom object)
+                        if json_part[i:i+2] == '},' or (json_part[i] == '}' and i+1 < len(json_part) and json_part[i+1] in [',', '\n', '\r']):
+                            truncate_pos = i + 1
+                            break
+                    # If we found a good truncation point, close the array and object
+                    if truncate_pos < len(json_part):
+                        truncated = json_part[:truncate_pos]
+                        # Close the decision_atoms array and the main object
+                        if truncated.rstrip().endswith(','):
+                            truncated = truncated.rstrip()[:-1]  # Remove trailing comma
+                        truncated += ']}'  # Close array and object
+                        response = truncated
+                    else:
+                        response = json_part[:5000]  # Fallback: just truncate
+                else:
+                    response = response[:5000]  # Fallback: just truncate
+            
+            # Debug: Log LLM response (only first 1000 chars to reduce log noise)
             logger.debug(f"LLM response (first 1000 chars): {response[:1000]}")
             
             # Parse LLM response
@@ -194,7 +243,7 @@ Return ONLY the JSON object starting with { and ending with }."""
                     try:
                         atoms = future.result()
                         all_atoms.extend(atoms)
-                        if completed % 5 == 0:
+                        if completed % 10 == 0:  # Log every 10 clauses instead of 5 to reduce overhead
                             logger.debug(f"Completed {completed}/{len(clauses)} clauses")
                     except Exception as e:
                         logger.warning(f"Error extracting from clause {clause.id}, continuing: {e}")
@@ -212,15 +261,16 @@ Return ONLY the JSON object starting with { and ending with }."""
                     logger.warning(f"Error extracting from clause {clause.id}, continuing: {e}")
                     continue
         
-        # Extract from full document for document-level terms
-        try:
-            document_atoms = self._extract_document_level_atoms(
-                document_content, document_id, matter_id, document_type, document_title
-            )
-            all_atoms.extend(document_atoms)
-        except Exception as e:
-            # Never fail on document-level extraction - continue
-            logger.warning(f"Error extracting document-level atoms, continuing: {e}")
+        # OPTIMIZATION: Skip document-level extraction for speed (clause-level extraction is more important)
+        # Document-level atoms are less critical and add significant processing time
+        # Uncomment below if document-level extraction is needed
+        # try:
+        #     document_atoms = self._extract_document_level_atoms(
+        #         document_content, document_id, matter_id, document_type, document_title
+        #     )
+        #     all_atoms.extend(document_atoms)
+        # except Exception as e:
+        #     logger.warning(f"Error extracting document-level atoms, continuing: {e}")
         
         logger.info(f"PHASE 1 Complete: Extracted {len(all_atoms)} Decision Atoms (comprehensive, unfiltered)")
         
@@ -258,74 +308,17 @@ Return ONLY the JSON object starting with { and ending with }."""
         Returns:
             Comprehensive extraction prompt string
         """
-        # Limit clause content for prompt
-        clause_content = clause.content[:3000]  # First 3000 chars
+        # Limit clause content for prompt to reduce token usage and prevent long responses
+        clause_content = clause.content[:2000]  # Reduced from 3000 to 2000 chars for faster processing
         
-        prompt = f"""You are a comprehensive legal document analyst. Extract ALL structured data and typed legal terms (Decision Atoms) from this clause.
+        # OPTIMIZED: Ultra-concise prompt to minimize token usage and response time
+        prompt = f"""Extract structured data from clause. Return JSON only.
 
-Clause Title: {clause.title}
-Clause Content:
-{clause_content}
+Clause: {clause_content[:1200]}
 
-COMPREHENSIVE EXTRACTION INSTRUCTIONS:
-Extract EVERY structured piece of information you can find. Do NOT filter or limit based on document type.
-Extract ALL of the following types of data if present:
-
-1. **DATES**: Any dates mentioned (entry_date, apprehension_date, filing_date, service_date, hearing_date, birth_date, order_date, etc.)
-2. **NAMES**: Any person names, entity names, respondent names, party names (respondent_name, party_name, etc.)
-3. **IDENTIFIERS**: Any IDs, numbers, case numbers (a_number, case_number, document_id, registration_number, etc.)
-4. **LOCATIONS**: Any locations, jurisdictions, venues (apprehension_location, entry_location, jurisdiction, venue, governing_law, etc.)
-5. **MONETARY AMOUNTS**: Any monetary values, prices, amounts, thresholds (purchase_price, investment_amount, cap_amount, basket_amount, etc.)
-6. **PERCENTAGES**: Any percentages, ratios, ownership stakes (cap_percent, escrow_percent, ownership_percent, etc.)
-7. **TIME PERIODS**: Any durations, deadlines, periods in months/days/years (survival_months, escrow_duration, notice_period, etc.)
-8. **CATEGORIES/TYPES**: Any types, categories, classifications (basket_type, dispute_resolution, industry, etc.)
-9. **COUNTS**: Any numbers, counts, quantities (board_seats, number_of_shares, etc.)
-10. **BOOLEAN FLAGS**: Any yes/no conditions, flags (ineffective_assistance, has_attorney, etc.)
-11. **ANY OTHER STRUCTURED DATA**: Extract anything else with a clear value
-
-CRITICAL RULES:
-- Extract EVERYTHING - do not filter based on document type
-- Use descriptive names based on actual terms in the document
-- Extract the EXACT value mentioned
-- If NO structured data found, return: {{"decision_atoms": []}}
-- Return ONLY valid JSON, no explanatory text
-
-VALUE TYPES:
-- float: For percentages, monetary amounts, ratios (e.g., 15.0, 107500000.0)
-- int: For counts, months, days, years (e.g., 24, 18, 45)
-- string: For jurisdictions, types, categories, names, dates, locations, IDs (e.g., "Delaware", "first_dollar", "March 2, 2022", "Farmville, Virginia")
-- boolean: For yes/no flags (e.g., true, false)
-
-Example response format:
-{{
-    "decision_atoms": [
-        {{
-            "name": "entry_date",
-            "value": "May 8, 2019",
-            "value_type": "string",
-            "confidence": 0.95,
-            "context": "Entered the United States on or about May 8, 2019"
-        }},
-        {{
-            "name": "apprehension_location",
-            "value": "Farmville, Virginia",
-            "value_type": "string",
-            "confidence": 0.95,
-            "context": "Apprehended at: Farmville, Virginia"
-        }},
-        {{
-            "name": "purchase_price",
-            "value": 107500000.0,
-            "value_type": "float",
-            "confidence": 0.95,
-            "context": "Purchase Price: EUR 107,500,000.00"
-        }}
-    ]
-}}
-
-If no Decision Atoms are found, return: {{"decision_atoms": []}}
-
-Now extract ALL structured data from the clause above:"""
+Extract: dates, amounts, percentages, periods, types, counts, booleans.
+Format: {{"decision_atoms": [{{"name": "...", "value": ..., "value_type": "float|int|string|boolean", "confidence": 0.95, "context": "..."}}]}}
+If none found: {{"decision_atoms": []}}"""
         
         return prompt
     
@@ -619,10 +612,35 @@ Use descriptive names based on the actual terms in the document."""
                 json_str_fixed = re.sub(r':\s*"((?:[^"\\]|\\.)*)"', escape_quotes_in_value, json_str)
                 try:
                     data = json.loads(json_str_fixed)
-                except:
-                    # Last resort: return empty and log
-                    logger.error(f"Could not parse JSON even after aggressive fixing. Response length: {len(response)}")
-                    return []
+                except json.JSONDecodeError as final_err:
+                    # ENHANCED: Try to extract partial JSON from truncated responses
+                    # If JSON is truncated, try to extract valid atoms from what we have
+                    logger.warning(f"JSON parse failed after all fixes. Attempting partial extraction. Error: {final_err}")
+                    
+                    # Strategy: Extract individual decision atom objects from the string
+                    # Look for patterns like {"name": "...", "value": ...}
+                    atom_pattern = r'\{\s*"name"\s*:\s*"([^"]+)"\s*,\s*"value"\s*:\s*([^,}]+)\s*(?:,\s*"value_type"\s*:\s*"([^"]+)"\s*)?(?:,\s*"confidence"\s*:\s*([\d.]+)\s*)?[^}]*\}'
+                    atom_matches = re.finditer(atom_pattern, json_str_fixed, re.DOTALL)
+                    
+                    partial_atoms = []
+                    for match in atom_matches:
+                        try:
+                            atom_obj_str = match.group(0)
+                            # Try to parse this individual atom object
+                            atom_obj = json.loads(atom_obj_str)
+                            if atom_obj.get("name") and atom_obj.get("value") is not None:
+                                partial_atoms.append(atom_obj)
+                        except:
+                            continue
+                    
+                    if partial_atoms:
+                        logger.info(f"Extracted {len(partial_atoms)} decision atoms from partial JSON (response was truncated)")
+                        # Create a valid JSON structure with the partial atoms
+                        data = {"decision_atoms": partial_atoms}
+                    else:
+                        # Last resort: try fallback parser
+                        logger.warning(f"Could not extract partial JSON. Response length: {len(response)}. Trying fallback parser.")
+                        return self._fallback_parse(response, clause, document_id, matter_id, document_type)
             
             atoms_data = data.get("decision_atoms", [])
             
@@ -662,23 +680,44 @@ Use descriptive names based on the actual terms in the document."""
                         logger.debug(f"Skipping Decision Atom '{atom_name}' - normalized value is None (original value: {value})")
                         continue
                     
+                    # VALIDATION: Ensure all required fields are present before creating DecisionAtom
+                    if not atom_name or atom_name.strip() == "":
+                        logger.warning(f"Skipping Decision Atom with empty name. Data: {atom_data}")
+                        continue
+                    
+                    if normalized_value is None:
+                        logger.warning(f"Skipping Decision Atom '{atom_name}' with None value. Data: {atom_data}")
+                        continue
+                    
+                    # Ensure value_type is valid
+                    if value_type not in ["string", "float", "int", "boolean", "date", "list"]:
+                        value_type = "string"  # Default fallback
+                    
+                    # Ensure confidence is valid (0.0-1.0)
+                    if confidence < 0.0 or confidence > 1.0:
+                        confidence = 0.95  # Default confidence
+                    
                     # Create DecisionAtom
-                    decision_atom = DecisionAtom(
-                        atom_id=f"atom_{uuid.uuid4().hex[:12]}",
-                        name=atom_name,
-                        value=normalized_value,
-                        value_type=value_type,
-                        source_type=document_type or ("LOI" if "LOI" in document_id.upper() else "SPA"),
-                        source_ref=clause.id,
-                        confidence_score=confidence,
-                        matter_id=matter_id,
-                        clause_id=clause.id,
-                        tenant_id="default",
-                        metadata={
-                            "context": atom_data.get("context", ""),
-                            "extracted_from": clause.clause_type
-                        }
-                    )
+                    try:
+                        decision_atom = DecisionAtom(
+                            atom_id=f"atom_{uuid.uuid4().hex[:12]}",
+                            name=atom_name.strip(),  # Ensure no leading/trailing whitespace
+                            value=normalized_value,
+                            value_type=value_type,
+                            source_type=document_type or ("LOI" if "LOI" in document_id.upper() else "SPA"),
+                            source_ref=clause.id,
+                            confidence_score=confidence,
+                            matter_id=matter_id,
+                            clause_id=clause.id,
+                            tenant_id="default",
+                            metadata={
+                                "context": str(atom_data.get("context", ""))[:500],  # Limit context length
+                                "extracted_from": clause.clause_type if hasattr(clause, 'clause_type') else "unknown"
+                            }
+                        )
+                    except Exception as validation_err:
+                        logger.warning(f"Error creating DecisionAtom (validation error): {validation_err}. Name: {atom_name}, Value: {normalized_value}, Type: {value_type}")
+                        continue
                     
                     decision_atoms.append(decision_atom)
                     

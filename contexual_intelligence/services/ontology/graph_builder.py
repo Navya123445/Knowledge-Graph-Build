@@ -5,10 +5,18 @@ Builds Matter Graph from documents autonomously.
 Creates nodes and edges for Matter, Document, Clause, and DecisionAtom.
 """
 
-from typing import List, Dict, Any, Optional
+from __future__ import annotations  # Enable postponed evaluation of annotations (must be before other imports)
+
+from typing import List, Dict, Any, Optional, TYPE_CHECKING
 from services.ontology.neo4j_client import Neo4jClient
-from services.matter.matter_service import MatterService
-from services.matter.document_service import DocumentService
+
+# Lazy imports to avoid circular dependency (only for type hints)
+if TYPE_CHECKING:
+    from services.matter.matter_service import MatterService
+    from services.matter.document_service import DocumentService
+    from config.schemas import Document, Clause, DecisionAtom
+
+# Runtime imports (needed for actual instantiation)
 from services.extraction.decision_atom_extractor import DecisionAtomExtractor
 from services.extraction.template_extractor import TemplateExtractor
 from services.extraction.obligation_extractor import ObligationExtractor
@@ -23,17 +31,21 @@ from services.ontology.party_relationship_enhancer import PartyRelationshipEnhan
 from services.ontology.obligation_set_creator import ObligationSetCreator
 from services.ontology.ontology_obligation_creator import OntologyObligationCreator
 from services.generation.embedding_service import EmbeddingService
-from config.schemas import Document, Clause, DecisionAtom
 from config.ontology_schema import (
     NodeType, EdgeType,
     MatterNode, DocumentNode, ClauseNode, DecisionAtomNode
 )
-from config.settings import PARALLEL_EXTRACTION, ENABLE_HYBRID_ENHANCEMENT, FAST_MODE
+from config.settings import PARALLEL_EXTRACTION, ENABLE_HYBRID_ENHANCEMENT, FAST_MODE, EXTRACTION_MAX_WORKERS
+from config.document_type_repository import get_extraction_patterns
+from services.extraction.template_extractor import ExtractionPattern, RelationshipPattern, ExtractionMethod
 import logging
 import uuid
 import re
 from datetime import datetime
 from typing import List, Dict, Any, Optional
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import lru_cache
+import hashlib
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +84,17 @@ class AutonomousGraphBuilder:
             template_manager: Ontology template manager for document-type-specific patterns
         """
         self.neo4j = neo4j_client or Neo4jClient()
-        self.matter_service = matter_service or MatterService(neo4j_client=self.neo4j)
-        self.document_service = document_service or DocumentService(neo4j_client=self.neo4j)
+        
+        # Lazy import to avoid circular dependency
+        if matter_service is None:
+            from services.matter.matter_service import MatterService
+            matter_service = MatterService(neo4j_client=self.neo4j)
+        if document_service is None:
+            from services.matter.document_service import DocumentService
+            document_service = DocumentService(neo4j_client=self.neo4j)
+        
+        self.matter_service = matter_service
+        self.document_service = document_service
         self.decision_atom_extractor = decision_atom_extractor or DecisionAtomExtractor()
         self.clause_segmentation = clause_segmentation or ClauseSegmentationService()
         self.template_extractor = template_extractor or TemplateExtractor()
@@ -112,6 +133,10 @@ class AutonomousGraphBuilder:
         except Exception as e:
             logger.warning(f"Could not initialize embedding service: {e}. Vector search will be disabled.")
             self.embedding_service = None
+        
+        # OPTIMIZATION: Extraction cache for similar clauses (keyed by content hash)
+        self._extraction_cache = {}
+        self._cache_max_size = 1000  # Limit cache size to prevent memory issues
     
     def build_graph_from_document(
         self,
@@ -189,6 +214,60 @@ class AutonomousGraphBuilder:
             # Step 3: Extract clauses (with document type for adaptive extraction)
             logger.info("Extracting clauses from document...")
             document_type = document.metadata.get("classified_type") or document.metadata.get("document_type")
+            
+            # Load document-specific extraction patterns from repository
+            document_title = getattr(document, 'title', None) or document.metadata.get('title')
+            extraction_patterns = get_extraction_patterns(
+                document_title=document_title,
+                document_type=document_type
+            )
+            
+            # Store document_title and document_type for use in extraction methods
+            self._current_document_title = document_title
+            self._current_document_type = document_type
+            
+            if extraction_patterns:
+                logger.info(f"Loading document-specific extraction patterns for {document_type}")
+                # Load node patterns
+                if "node_patterns" in extraction_patterns:
+                    for pattern_dict in extraction_patterns["node_patterns"]:
+                        try:
+                            pattern = ExtractionPattern(
+                                pattern_id=pattern_dict.get("pattern_id", ""),
+                                name=pattern_dict.get("name", ""),
+                                node_type=pattern_dict.get("node_type", ""),
+                                method=ExtractionMethod(pattern_dict.get("method", "regex")),
+                                pattern=pattern_dict.get("pattern"),
+                                confidence_threshold=pattern_dict.get("confidence_threshold", 0.7),
+                                properties=pattern_dict.get("properties", {}),
+                                metadata=pattern_dict.get("metadata", {})
+                            )
+                            self.template_extractor.add_node_pattern(pattern)
+                            logger.debug(f"Loaded node pattern: {pattern.pattern_id}")
+                        except Exception as e:
+                            logger.warning(f"Failed to load node pattern {pattern_dict.get('pattern_id')}: {e}")
+                
+                # Load relationship patterns
+                if "relationship_patterns" in extraction_patterns:
+                    for pattern_dict in extraction_patterns["relationship_patterns"]:
+                        try:
+                            pattern = RelationshipPattern(
+                                pattern_id=pattern_dict.get("pattern_id", ""),
+                                name=pattern_dict.get("name", ""),
+                                edge_type=pattern_dict.get("edge_type", ""),
+                                source_node_type=pattern_dict.get("source_node_type", ""),
+                                target_node_type=pattern_dict.get("target_node_type", ""),
+                                method=ExtractionMethod(pattern_dict.get("method", "regex")),
+                                pattern=pattern_dict.get("pattern"),
+                                confidence_threshold=pattern_dict.get("confidence_threshold", 0.7),
+                                properties=pattern_dict.get("properties", {}),
+                                metadata=pattern_dict.get("metadata", {})
+                            )
+                            self.template_extractor.add_relationship_pattern(pattern)
+                            logger.debug(f"Loaded relationship pattern: {pattern.pattern_id}")
+                        except Exception as e:
+                            logger.warning(f"Failed to load relationship pattern {pattern_dict.get('pattern_id')}: {e}")
+            
             # Pass document title for better type detection via repository
             clauses = self.clause_segmentation.extract_clauses(
                 document_content=document.content,
@@ -201,6 +280,22 @@ class AutonomousGraphBuilder:
             
             logger.info(f"Extracted {len(clauses)} clauses")
             
+            # PRIORITIZE: Sort clauses to process definitions section (Clause 1.1) first
+            # This ensures all DefinedTerms are extracted before other clauses reference them
+            def clause_priority(clause):
+                """Prioritize definitions clause (1.1) and numbered clauses"""
+                title_lower = (clause.title or "").lower()
+                # Check if it's a definitions clause
+                if "1.1" in clause.title or "definition" in title_lower or "definitions" in title_lower:
+                    return (0, clause.title)  # Highest priority
+                # Then prioritize numbered clauses
+                if clause.title and clause.title[0].isdigit():
+                    return (1, clause.title)
+                return (2, clause.title)
+            
+            clauses = sorted(clauses, key=clause_priority)
+            logger.info(f"Prioritized clauses - processing definitions section first")
+            
             # Step 4: Create Clause nodes and extract Decision Atoms
             clause_nodes = []
             all_decision_atoms = []
@@ -212,213 +307,390 @@ class AutonomousGraphBuilder:
             relationships_to_create = []  # Collect all relationships for batch creation
             embedding_tasks = []  # Collect embedding generation tasks
             
-            for clause in clauses:
-                clauses_list.append(clause)
-                # Create Clause node in Neo4j
-                clause_props = {
-                    "id": clause.id,
-                    "clause_id": clause.id,
-                    "title": clause.title,
-                    "clause_type": clause.clause_type,
-                    "content": clause.content[:5000],  # Limit content length
-                    "document_id": document.id,
-                    "version_number": 1,
-                    "status": "draft",
-                    "start_page": clause.start_page,
-                    "end_page": clause.end_page,
-                    "tenant_id": document.tenant_id,
-                    "created_at": datetime.now().isoformat(),
-                    "updated_at": datetime.now().isoformat(),
-                    "metadata": {}
-                }
+            # OPTIMIZATION: Calculate dynamic batch size based on document size
+            num_clauses = len(clauses)
+            batch_size = 100 if num_clauses < 100 else (200 if num_clauses < 200 else 500)
+            logger.info(f"Using dynamic batch size: {batch_size} (document has {num_clauses} clauses)")
+            
+            # OPTIMIZATION: Determine if we should use parallel processing
+            # Use parallel for documents with 10+ clauses
+            use_parallel = PARALLEL_EXTRACTION and num_clauses >= 10
+            max_workers = EXTRACTION_MAX_WORKERS if use_parallel else 1
+            
+            if use_parallel:
+                logger.info(f"Using parallel clause processing ({max_workers} workers) for {num_clauses} clauses")
+                # Process clauses in parallel
+                clause_results = self._process_clauses_parallel(
+                    clauses=clauses,
+                    document=document,
+                    matter_id=matter_id,
+                    document_type=document.document_type if hasattr(document, 'document_type') else None,
+                    max_workers=max_workers
+                )
                 
-                # OPTIMIZATION: Collect for batch creation instead of individual creates
-                nodes_to_create.append({
-                    "node_type": NodeType.CLAUSE,
-                    "properties": clause_props,
-                    "label": None
-                })
-                
-                clause_nodes.append(clause)
-                
-                # NEW: Add clause to extracted nodes collection
-                all_extracted_nodes.append({
-                    "node_type": "Clause",
-                    "name": clause.title,
-                    "id": clause.id,
-                    "clause_id": clause.id,
-                    "properties": clause_props
-                })
-                
-                # Collect DOCUMENT_HAS_CLAUSE relationship for batch creation
-                relationships_to_create.append({
-                    "source_id": document.id,
-                    "target_id": clause.id,
-                    "edge_type": EdgeType.DOCUMENT_HAS_CLAUSE,
-                    "source_label": NodeType.DOCUMENT,
-                    "target_label": NodeType.CLAUSE,
-                    "properties": {}
-                })
-                
-                # OPTIMIZATION: Collect embedding tasks for batch/parallel processing
-                if self.embedding_service:
-                    embedding_text = f"{clause.title}\n{clause.content[:2000]}"
-                    embedding_tasks.append({
+                # Aggregate results
+                for result in clause_results:
+                    if result:
+                        clause_nodes.append(result.get('clause'))
+                        clauses_list.append(result.get('clause'))
+                        nodes_to_create.extend(result.get('nodes', []))
+                        relationships_to_create.extend(result.get('relationships', []))
+                        all_extracted_nodes.extend(result.get('extracted_nodes', []))
+                        embedding_tasks.extend(result.get('embedding_tasks', []))
+                        # Update summary counts
+                        if 'obligations_count' in result:
+                            summary["obligations_created"] = summary.get("obligations_created", 0) + result['obligations_count']
+                        if 'legal_concepts_count' in result:
+                            summary["legal_concepts_created"] = summary.get("legal_concepts_created", 0) + result['legal_concepts_count']
+                        # Count DefinedTerms from nodes list
+                        defined_term_count = sum(1 for n in result.get('nodes', []) 
+                                                if n.get('node_type') == NodeType.DEFINED_TERM)
+                        if defined_term_count > 0:
+                            summary["defined_terms_created"] = summary.get("defined_terms_created", 0) + defined_term_count
+            else:
+                # Sequential processing (original behavior for small documents)
+                logger.info(f"Using sequential processing for {num_clauses} clauses")
+                for clause in clauses:
+                    clauses_list.append(clause)
+                    # Create Clause node in Neo4j
+                    clause_props = {
+                        "id": clause.id,
                         "clause_id": clause.id,
-                        "text": embedding_text
+                        "title": clause.title,
+                        "clause_type": clause.clause_type,
+                        "content": clause.content[:5000],  # Limit content length
+                        "document_id": document.id,
+                        "version_number": 1,
+                        "status": "draft",
+                        "start_page": clause.start_page,
+                        "end_page": clause.end_page,
+                        "tenant_id": document.tenant_id,
+                        "created_at": datetime.now().isoformat(),
+                        "updated_at": datetime.now().isoformat(),
+                        "metadata": {}
+                    }
+                    
+                    # OPTIMIZATION: Collect for batch creation instead of individual creates
+                    nodes_to_create.append({
+                        "node_type": NodeType.CLAUSE,
+                        "properties": clause_props,
+                        "label": None
                     })
-                
-                # Extract Terms from clause (qlaws-graph integration)
-                try:
-                    terms = self._extract_terms_from_clause(clause)
-                    if terms:
-                        for term in terms:
-                            self.neo4j.add_term_to_clause(
+                    
+                    clause_nodes.append(clause)
+                    
+                    # NEW: Add clause to extracted nodes collection
+                    all_extracted_nodes.append({
+                        "node_type": "Clause",
+                        "name": clause.title,
+                        "id": clause.id,
+                        "clause_id": clause.id,
+                        "properties": clause_props
+                    })
+                    
+                    # Collect DOCUMENT_HAS_CLAUSE relationship for batch creation
+                    relationships_to_create.append({
+                        "source_id": document.id,
+                        "target_id": clause.id,
+                        "edge_type": EdgeType.DOCUMENT_HAS_CLAUSE,
+                        "source_label": NodeType.DOCUMENT,
+                        "target_label": NodeType.CLAUSE,
+                        "properties": {}
+                    })
+                    
+                    # OPTIMIZATION: Collect embedding tasks for batch/parallel processing
+                    if self.embedding_service:
+                        embedding_text = f"{clause.title}\n{clause.content[:2000]}"
+                        embedding_tasks.append({
+                            "clause_id": clause.id,
+                            "text": embedding_text
+                        })
+                    
+                    # OPTIMIZATION: Use cached extraction methods for better performance
+                    # Extract DefinedTerms from clause and create nodes in Neo4j
+                    try:
+                        terms = self._extract_terms_from_clause_cached(clause)
+                        if terms:
+                            for term in terms:
+                                term_name = term.get('name', '').strip()
+                                definition = term.get('definition', '').strip()
+                                
+                                if not term_name:
+                                    continue
+                                
+                                # Create DefinedTerm node in Neo4j
+                                term_props = {
+                                    "name": term_name,
+                                    "definition": definition,
+                                    "definition_source_clause": clause.id,
+                                    "evidence_text": definition[:500] if definition else "",
+                                    "document_id": document.id,
+                                    "matter_id": matter_id,
+                                    "tenant_id": document.tenant_id,
+                                    "created_at": datetime.now().isoformat(),
+                                    "updated_at": datetime.now().isoformat()
+                                }
+                                
+                                # Create the DefinedTerm node
+                                term_node_id = self.neo4j.create_node(
+                                    NodeType.DEFINED_TERM,
+                                    term_props
+                                )
+                                
+                                if term_node_id:
+                                    summary["defined_terms_created"] = summary.get("defined_terms_created", 0) + 1
+                                    summary["nodes_created"] += 1
+                                    
+                                    # Create DEFINED_IN relationship (DefinedTerm -> Clause)
+                                    relationships_to_create.append({
+                                        "source_id": term_name,  # Use name as unique identifier
+                                        "target_id": clause.id,
+                                        "edge_type": EdgeType.DEFINED_IN,
+                                        "source_label": NodeType.DEFINED_TERM,
+                                        "target_label": NodeType.CLAUSE,
+                                        "properties": {}
+                                    })
+                                    
+                                    # Also add to qlaws-graph for backward compatibility
+                                    try:
+                                        self.neo4j.add_term_to_clause(
+                                            clause_id=clause.id,
+                                            term_name=term_name,
+                                            definition=definition
+                                        )
+                                        summary["edges_created"] += 1
+                                    except Exception:
+                                        pass  # Ignore qlaws-graph errors
+                                    
+                                    # Add to extracted nodes collection
+                                    all_extracted_nodes.append({
+                                        "node_type": "DefinedTerm",
+                                        "name": term_name,
+                                        "definition": definition,
+                                        "clause_id": clause.id,
+                                        "id": term_node_id,
+                                        "properties": term_props
+                                    })
+                                    
+                                    logger.debug(f"Created DefinedTerm node: {term_name}")
+                            if terms:
+                                logger.info(f"Extracted {len(terms)} DefinedTerms from clause {clause.id}: {[t.get('name') for t in terms]}")
+                            else:
+                                logger.debug(f"No DefinedTerms extracted from clause {clause.id}")
+                    except Exception as e:
+                        # Never fail on term extraction - continue
+                        logger.warning(f"Error extracting DefinedTerms from clause {clause.id}, continuing: {e}")
+                    
+                    # Dynamic node extraction using template extractor (with caching)
+                    try:
+                        dynamic_nodes = self._extract_dynamic_nodes_from_clause_cached(
+                            clause=clause,
+                            document=document,
+                            document_type=document.document_type if hasattr(document, 'document_type') else None
+                        )
+                        if dynamic_nodes:
+                            created_count = self._create_dynamic_nodes(
+                                nodes=dynamic_nodes,
                                 clause_id=clause.id,
-                                term_name=term.get('name', ''),
-                                definition=term.get('definition')
+                                document_id=document.id,
+                                summary=summary
                             )
-                            summary["edges_created"] += 1
                             
-                            # NEW: Add term to extracted nodes collection
-                            all_extracted_nodes.append({
-                                "node_type": "DefinedTerm",
-                                "name": term.get('name', ''),
-                                "definition": term.get('definition'),
-                                "clause_id": clause.id,
-                                "properties": term
-                            })
-                        logger.debug(f"Extracted {len(terms)} terms from clause {clause.id}")
-                except Exception as e:
-                    # Never fail on term extraction - continue
-                    logger.warning(f"Error extracting terms from clause {clause.id}, continuing: {e}")
-                
-                # Dynamic node extraction using template extractor
-                try:
-                    dynamic_nodes = self._extract_dynamic_nodes_from_clause(
-                        clause=clause,
-                        document=document,
-                        document_type=document.document_type if hasattr(document, 'document_type') else None
-                    )
-                    if dynamic_nodes:
-                        created_count = self._create_dynamic_nodes(
-                            nodes=dynamic_nodes,
-                            clause_id=clause.id,
+                            # NEW: Add dynamic nodes to extracted nodes collection and create relationships
+                            for dyn_node in dynamic_nodes:
+                                node_type_str = dyn_node.get("node_type", "Concept")
+                                node_name = dyn_node.get("extract_name") or dyn_node.get("name") or "Unknown"
+                                node_id = dyn_node.get("id")
+                                
+                                all_extracted_nodes.append({
+                                    "node_type": node_type_str,
+                                    "name": node_name,
+                                    "id": node_id,
+                                    "clause_id": clause.id,
+                                    "properties": dyn_node
+                                })
+                                
+                                # Create appropriate relationships based on node type
+                                if node_type_str == "Qualifier":
+                                    # Create QUALIFIES relationship (Qualifier -> Clause)
+                                    relationships_to_create.append({
+                                        "source_id": node_name,
+                                        "target_id": clause.id,
+                                        "edge_type": EdgeType.QUALIFIES,
+                                        "source_label": NodeType.QUALIFIER,
+                                        "target_label": NodeType.CLAUSE,
+                                        "properties": {}
+                                    })
+                                    summary["qualifiers_created"] = summary.get("qualifiers_created", 0) + 1
+                                elif node_type_str == "TimingConcept":
+                                    # Create SET_BY relationship (TimingConcept -> Clause)
+                                    relationships_to_create.append({
+                                        "source_id": node_name,
+                                        "target_id": clause.id,
+                                        "edge_type": EdgeType.SET_BY,
+                                        "source_label": NodeType.TIMING_CONCEPT,
+                                        "target_label": NodeType.CLAUSE,
+                                        "properties": {}
+                                    })
+                                    summary["timing_concepts_created"] = summary.get("timing_concepts_created", 0) + 1
+                                elif node_type_str == "EconomicTerm":
+                                    # Create REFERENCED_IN relationship
+                                    relationships_to_create.append({
+                                        "source_id": node_name,
+                                        "target_id": clause.id,
+                                        "edge_type": EdgeType.REFERENCED_IN,
+                                        "source_label": NodeType.ECONOMIC_TERM,
+                                        "target_label": NodeType.CLAUSE,
+                                        "properties": {}
+                                    })
+                            
+                            logger.debug(f"Created {created_count} dynamic nodes from clause {clause.id}")
+                    except Exception as e:
+                        # Never fail on dynamic extraction - continue
+                        logger.warning(f"Error extracting dynamic nodes from clause {clause.id}, continuing: {e}")
+                    
+                    # Decision Atoms will be extracted in Step 5 using two-phase approach
+                    # (comprehensive extraction, then template-based filtering)
+                    
+                    # NEW: Extract Obligations from clause (with caching)
+                    logger.debug(f"Extracting Obligations from clause: {clause.id}")
+                    try:
+                        obligations = self._extract_obligations_cached(
+                            clause=clause,
                             document_id=document.id,
-                            summary=summary
+                            matter_id=matter_id
                         )
                         
-                        # NEW: Add dynamic nodes to extracted nodes collection
-                        for dyn_node in dynamic_nodes:
-                            all_extracted_nodes.append({
-                                "node_type": dyn_node.get("node_type", "Concept"),
-                                "name": dyn_node.get("extract_name") or dyn_node.get("name") or "Unknown",
-                                "id": dyn_node.get("id"),
-                                "clause_id": clause.id,
-                                "properties": dyn_node
+                        for obligation in obligations:
+                            # OPTIMIZATION: Collect for batch creation
+                            nodes_to_create.append({
+                                "node_type": NodeType.OBLIGATION,
+                                "properties": obligation,
+                                "label": None
                             })
-                        
-                        logger.debug(f"Created {created_count} dynamic nodes from clause {clause.id}")
-                except Exception as e:
-                    # Never fail on dynamic extraction - continue
-                    logger.warning(f"Error extracting dynamic nodes from clause {clause.id}, continuing: {e}")
-                
-                # Decision Atoms will be extracted in Step 5 using two-phase approach
-                # (comprehensive extraction, then template-based filtering)
-                
-                # NEW: Extract Obligations from clause
-                logger.debug(f"Extracting Obligations from clause: {clause.id}")
-                try:
-                    obligations = self.obligation_extractor.extract_from_clause(
-                        clause=clause,
-                        document_id=document.id,
-                        matter_id=matter_id
-                    )
+                            
+                            summary["obligations_created"] = summary.get("obligations_created", 0) + 1
+                            
+                            # Add to extracted nodes
+                            all_extracted_nodes.append({
+                                "node_type": "Obligation",
+                                "name": obligation.get("name"),
+                                "id": obligation.get("id"),
+                                "properties": obligation
+                            })
+                            
+                            # Collect relationship for batch creation
+                            relationships_to_create.append({
+                                "source_id": clause.id,
+                                "target_id": obligation.get("id"),
+                                "edge_type": EdgeType.RELATES_TO,
+                                "source_label": NodeType.CLAUSE,
+                                "target_label": NodeType.OBLIGATION,
+                                "properties": {}
+                            })
+                            
+                            logger.debug(f"Collected Obligation for batch: {obligation.get('name')[:50]}")
+                    except Exception as e:
+                        logger.warning(f"Error extracting obligations from clause {clause.id}, continuing: {e}")
                     
-                    for obligation in obligations:
-                        # OPTIMIZATION: Collect for batch creation
-                        nodes_to_create.append({
-                            "node_type": NodeType.OBLIGATION,
-                            "properties": obligation,
-                            "label": None
-                        })
+                    # NEW: Extract Legal Concepts from clause (with caching)
+                    logger.debug(f"Extracting Legal Concepts from clause: {clause.id}")
+                    try:
+                        legal_concepts = self._extract_legal_concepts_cached(
+                            clause=clause,
+                            document_id=document.id,
+                            matter_id=matter_id
+                        )
                         
-                        summary["obligations_created"] = summary.get("obligations_created", 0) + 1
-                        
-                        # Add to extracted nodes
-                        all_extracted_nodes.append({
-                            "node_type": "Obligation",
-                            "name": obligation.get("name"),
-                            "id": obligation.get("id"),
-                            "properties": obligation
-                        })
-                        
-                        # Collect relationship for batch creation
-                        relationships_to_create.append({
-                            "source_id": clause.id,
-                            "target_id": obligation.get("id"),
-                            "edge_type": EdgeType.RELATES_TO,
-                            "source_label": NodeType.CLAUSE,
-                            "target_label": NodeType.OBLIGATION,
-                            "properties": {}
-                        })
-                        
-                        logger.debug(f"Collected Obligation for batch: {obligation.get('name')[:50]}")
-                except Exception as e:
-                    logger.warning(f"Error extracting obligations from clause {clause.id}, continuing: {e}")
-                
-                # NEW: Extract Legal Concepts from clause
-                logger.debug(f"Extracting Legal Concepts from clause: {clause.id}")
-                try:
-                    legal_concepts = self.legal_concept_extractor.extract_from_clause(
-                        clause=clause,
-                        document_id=document.id,
-                        matter_id=matter_id
-                    )
-                    
-                    for concept in legal_concepts:
-                        # OPTIMIZATION: Collect for batch creation
-                        nodes_to_create.append({
-                            "node_type": NodeType.LEGAL_CONCEPT,
-                            "properties": concept,
-                            "label": None
-                        })
-                        
-                        summary["legal_concepts_created"] = summary.get("legal_concepts_created", 0) + 1
-                        
-                        # Add to extracted nodes
-                        all_extracted_nodes.append({
-                            "node_type": "LegalConcept",
-                            "name": concept.get("name"),
-                            "id": concept.get("id"),
-                            "properties": concept
-                        })
-                        
-                        # Collect relationship for batch creation
-                        relationships_to_create.append({
-                            "source_id": clause.id,
-                            "target_id": concept.get("id"),
-                            "edge_type": EdgeType.REFERENCED_IN,
-                            "source_label": NodeType.CLAUSE,
-                            "target_label": NodeType.LEGAL_CONCEPT,
-                            "properties": {}
-                        })
-                        
-                        logger.debug(f"Collected LegalConcept for batch: {concept.get('name')}")
-                except Exception as e:
-                    logger.warning(f"Error extracting legal concepts from clause {clause.id}, continuing: {e}")
+                        for concept in legal_concepts:
+                            # OPTIMIZATION: Collect for batch creation
+                            nodes_to_create.append({
+                                "node_type": NodeType.LEGAL_CONCEPT,
+                                "properties": concept,
+                                "label": None
+                            })
+                            
+                            summary["legal_concepts_created"] = summary.get("legal_concepts_created", 0) + 1
+                            
+                            # Add to extracted nodes
+                            all_extracted_nodes.append({
+                                "node_type": "LegalConcept",
+                                "name": concept.get("name"),
+                                "id": concept.get("id"),
+                                "properties": concept
+                            })
+                            
+                            # Collect relationship for batch creation
+                            relationships_to_create.append({
+                                "source_id": clause.id,
+                                "target_id": concept.get("id"),
+                                "edge_type": EdgeType.REFERENCED_IN,
+                                "source_label": NodeType.CLAUSE,
+                                "target_label": NodeType.LEGAL_CONCEPT,
+                                "properties": {}
+                            })
+                            
+                            logger.debug(f"Collected LegalConcept for batch: {concept.get('name')}")
+                    except Exception as e:
+                        logger.warning(f"Error extracting legal concepts from clause {clause.id}, continuing: {e}")
             
-            # OPTIMIZATION: Batch create all collected nodes and relationships
+            # ENHANCED: Document-wide LegalConcept extraction (for implicit concepts like MAE)
+            # This catches concepts that might be referenced but not explicitly defined
+            if not FAST_MODE:
+                try:
+                    logger.info("Performing document-wide LegalConcept extraction for implicit concepts...")
+                    document_concepts = self.legal_concept_extractor.extract_from_document(
+                        document_content=document.content,
+                        clauses=clauses,
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    
+                    # Add document-wide concepts that weren't found in clause-level extraction
+                    seen_concept_names = {c.get("name") for c in all_extracted_nodes if c.get("node_type") == "LegalConcept"}
+                    for concept in document_concepts:
+                        concept_name = concept.get("name")
+                        if concept_name and concept_name not in seen_concept_names:
+                            nodes_to_create.append({
+                                "node_type": NodeType.LEGAL_CONCEPT,
+                                "properties": concept,
+                                "label": None
+                            })
+                            all_extracted_nodes.append({
+                                "node_type": "LegalConcept",
+                                "name": concept_name,
+                                "id": concept.get("id"),
+                                "properties": concept
+                            })
+                            summary["legal_concepts_created"] = summary.get("legal_concepts_created", 0) + 1
+                            logger.debug(f"Added document-wide LegalConcept: {concept_name}")
+                    
+                    if document_concepts:
+                        logger.info(f"Document-wide extraction found {len(document_concepts)} LegalConcepts")
+                except Exception as e:
+                    logger.warning(f"Document-wide LegalConcept extraction failed (continuing): {e}")
+            
+            # OPTIMIZATION: Batch create all collected nodes and relationships (using dynamic batch size)
             if nodes_to_create:
-                logger.info(f"Batch creating {len(nodes_to_create)} nodes (clauses, obligations, legal concepts)...")
-                batch_created = self.neo4j.batch_create_nodes(nodes_to_create, batch_size=100)
+                # Count different node types for logging
+                clause_count = len([n for n in nodes_to_create if n["node_type"] == NodeType.CLAUSE])
+                defined_term_count = len([n for n in nodes_to_create if n["node_type"] == NodeType.DEFINED_TERM])
+                obligation_count = len([n for n in nodes_to_create if n["node_type"] == NodeType.OBLIGATION])
+                legal_concept_count = len([n for n in nodes_to_create if n["node_type"] == NodeType.LEGAL_CONCEPT])
+                
+                logger.info(f"Batch creating {len(nodes_to_create)} nodes: "
+                          f"Clauses={clause_count}, DefinedTerms={defined_term_count}, "
+                          f"Obligations={obligation_count}, LegalConcepts={legal_concept_count}")
+                
+                batch_created = self.neo4j.batch_create_nodes(nodes_to_create, batch_size=batch_size)
                 summary["nodes_created"] += batch_created
-                summary["clauses_created"] = len([n for n in nodes_to_create if n["node_type"] == NodeType.CLAUSE])
+                summary["clauses_created"] = clause_count
+                summary["defined_terms_created"] = summary.get("defined_terms_created", 0) + defined_term_count
                 logger.info(f"Batch created {batch_created} nodes")
             
             if relationships_to_create:
                 logger.info(f"Batch creating {len(relationships_to_create)} relationships...")
-                batch_created = self.neo4j.batch_create_relationships(relationships_to_create, batch_size=100)
+                batch_created = self.neo4j.batch_create_relationships(relationships_to_create, batch_size=batch_size)
                 summary["edges_created"] += batch_created
                 logger.info(f"Batch created {batch_created} relationships")
             
@@ -427,7 +699,13 @@ class AutonomousGraphBuilder:
                 logger.info(f"Generating embeddings for {len(embedding_tasks)} clauses...")
                 for task in embedding_tasks:
                     try:
-                        embedding = self.embedding_service.generate_embedding(task["text"])
+                        # FIX: Truncate text to prevent token limit errors
+                        text = task["text"]
+                        MAX_CHARS = 24000  # Safe margin for embedding models (6000 tokens)
+                        if len(text) > MAX_CHARS:
+                            logger.debug(f"Truncating clause text for embedding ({len(text)} -> {MAX_CHARS} chars)")
+                            text = text[:MAX_CHARS]
+                        embedding = self.embedding_service.generate_embedding(text)
                         self.neo4j.update_clause_embedding(task["clause_id"], embedding)
                         logger.debug(f"Generated embedding for clause: {task['clause_id']}")
                     except Exception as e:
@@ -445,6 +723,7 @@ class AutonomousGraphBuilder:
                 # Phase 1: Comprehensive extraction (extract everything)
                 # Phase 2: Template-based filtering (filter/map based on document type repository)
                 # Enable parallel extraction for performance (configurable via PARALLEL_EXTRACTION)
+                # EXTRACTION_MAX_WORKERS is already imported at the top of the file
                 decision_atoms = self.decision_atom_extractor.extract_from_document(
                     document_content=document.content,
                     clauses=clauses,
@@ -452,7 +731,8 @@ class AutonomousGraphBuilder:
                     matter_id=matter_id,
                     document_type=document_type,
                     document_title=document_title,
-                    parallel=PARALLEL_EXTRACTION  # Use config setting
+                    parallel=PARALLEL_EXTRACTION,  # Use config setting
+                    max_workers=EXTRACTION_MAX_WORKERS  # Pass max_workers for parallel processing
                 )
                 
                 # Basic policy compliance checking (placeholder - just log for now)
@@ -620,8 +900,10 @@ class AutonomousGraphBuilder:
                 summary["total_promotions"] = 0
             
             # NEW: Stage 4.6 - Advanced Node Extraction (ContextualConcept, ContractualObject, MetaConcept, Obligation (Ontology), ObligationSet)
+            # OPTIMIZATION: Defer advanced node extraction for very long documents (>50 clauses) to improve initial response time
             # Skip in fast mode to save time (saves ~60-90s with minimal accuracy impact)
-            if not FAST_MODE:
+            should_defer_advanced = num_clauses > 50 and not FAST_MODE
+            if not FAST_MODE and not should_defer_advanced:
                 try:
                     logger.info("Starting advanced node extraction...")
                     
@@ -672,6 +954,14 @@ class AutonomousGraphBuilder:
                     logger.warning(f"Advanced node extraction failed (continuing): {e}")
                     import traceback
                     traceback.print_exc()
+            elif should_defer_advanced:
+                logger.info(f"Deferring advanced node extraction for large document ({num_clauses} clauses) - will run in background")
+                summary["contextual_concepts_created"] = 0
+                summary["contractual_objects_created"] = 0
+                summary["meta_concepts_created"] = 0
+                summary["obligation_ontology_created"] = 0
+                summary["obligation_sets_created"] = 0
+                summary["advanced_extraction_deferred"] = True
             else:
                 logger.info("Skipping advanced node extraction (FAST_MODE enabled)")
                 summary["contextual_concepts_created"] = 0
@@ -685,10 +975,16 @@ class AutonomousGraphBuilder:
             if not FAST_MODE:
                 try:
                     logger.info("Starting critical node extraction...")
+                    # Get document title and type for pattern loading
+                    document_title = getattr(document, 'title', None) or document.metadata.get('title')
+                    document_type = document.metadata.get("classified_type") or document.metadata.get("document_type")
+                    
                     critical_summary = self.critical_node_extractor.extract_critical_nodes(
                         clauses=clauses_list,
                         document_id=document.id,
-                        matter_id=matter_id
+                        matter_id=matter_id,
+                        document_title=document_title,
+                        document_type=document_type
                     )
                     summary["critical_nodes_extracted"] = sum(critical_summary.values())
                     
@@ -715,7 +1011,29 @@ class AutonomousGraphBuilder:
             except Exception as e:
                 logger.warning(f"Party relationship enhancement failed (continuing): {e}")
             
-            # Note: Relationship creation is handled dynamically by SemanticRelationshipInferencer
+            # NEW: Stage 4.8 - Comprehensive Relationship Extraction
+            # Extract all missing relationships: INCLUDED_IN, CALCULATED_FROM, SURVIVES_UNTIL, etc.
+            if not FAST_MODE:
+                try:
+                    logger.info("Starting comprehensive relationship extraction...")
+                    rel_summary = self._extract_comprehensive_relationships(
+                        document_id=document.id,
+                        matter_id=matter_id,
+                        clauses=clauses_list
+                    )
+                    summary["comprehensive_relationships_created"] = rel_summary.get("total_created", 0)
+                    summary["economic_relationships"] = rel_summary.get("economic_relationships", 0)
+                    summary["temporal_relationships"] = rel_summary.get("temporal_relationships", 0)
+                    summary["qualifier_relationships"] = rel_summary.get("qualifier_relationships", 0)
+                    logger.info(f"Comprehensive relationship extraction complete: {summary['comprehensive_relationships_created']} relationships")
+                except Exception as e:
+                    logger.warning(f"Comprehensive relationship extraction failed (continuing): {e}")
+                    import traceback
+                    traceback.print_exc()
+            else:
+                summary["comprehensive_relationships_created"] = 0
+            
+            # Note: Relationship creation is also handled dynamically by SemanticRelationshipInferencer
             # in the hybrid enhancement stage, which is document-type agnostic and works for
             # all document types (M&A, Venture Capital, Commercial, Employment, etc.)
             
@@ -764,6 +1082,18 @@ class AutonomousGraphBuilder:
                 logger.info("Skipping ObligationSet creation (FAST_MODE enabled)")
                 summary["obligation_sets_created"] = 0
                 summary["obligations_grouped"] = 0
+            
+            # NEW: Stage 4.95 - Entity Normalization (merge duplicate entities)
+            if not FAST_MODE:
+                try:
+                    logger.info("Starting entity normalization...")
+                    norm_summary = self._normalize_entities(document_id=document.id)
+                    summary["entities_normalized"] = norm_summary.get("merged_count", 0)
+                    logger.info(f"Entity normalization complete: {norm_summary.get('merged_count', 0)} duplicates merged")
+                except Exception as e:
+                    logger.warning(f"Entity normalization failed (continuing): {e}")
+            else:
+                summary["entities_normalized"] = 0
             
             # NEW: Stage 5 - Hybrid Enhancement (LLM-based relationship inference and ontology-aware node creation)
             # Skip in fast mode or if disabled via config (saves ~30s with minimal accuracy impact)
@@ -948,14 +1278,10 @@ class AutonomousGraphBuilder:
     
     def _extract_terms_from_clause(self, clause) -> List[Dict[str, Any]]:
         """
-        Extract legal terms from a clause.
+        Extract legal terms from a clause using dynamic patterns from repository.
         
-        This method extracts defined terms (e.g., "Confidential Information", 
-        "Purchase Price") from clause content. Uses simple pattern matching
-        for now, but can be enhanced with LLM-based extraction.
-        
-        IMPROVED: Now filters out malformed terms like "the Buyer shall" and only 
-        extracts proper defined terms like "BUYER".
+        ENHANCED: Now uses patterns from document_type_repository and extracts
+        ALL capitalized terms from definitions section (Clause 1.1).
         
         Args:
             clause: Clause object with content
@@ -966,36 +1292,123 @@ class AutonomousGraphBuilder:
         terms = []
         
         try:
-            # Simple pattern matching for common term definitions
-            # Pattern: "Term Name" means... or "Term Name" shall mean...
             import re
             
+            # Check if this is a definitions clause (Clause 1.1)
+            is_definitions_clause = (
+                "1.1" in (clause.title or "") or 
+                "definition" in (clause.title or "").lower() or
+                "definitions" in (clause.title or "").lower()
+            )
+            
+            # For definitions clause, be more aggressive in extraction
+            # Extract ALL capitalized terms, not just strict patterns
+            
             # Pattern 1: "Term Name" means/means that/means the following: definition
-            # IMPROVED: Only match if term name is primarily capitalized or uppercase
-            pattern1 = r'"([A-Z][A-Za-z0-9\s\'\-&]+)"\s+(?:shall\s+)?means?\s+(?:that\s+)?(?:the\s+following:?\s+)?([^\.]{10,})'
+            # ENHANCED: More flexible for definitions section
+            pattern1 = r'"([^"]+)"\s+(?:shall\s+)?(?:have\s+the\s+)?means?\s+(?:that\s+)?(?:the\s+following:?\s+)?([^\.]{10,500})'
             matches1 = re.finditer(pattern1, clause.content, re.IGNORECASE)
             for match in matches1:
                 term_name = match.group(1).strip()
                 definition = match.group(2).strip() if match.group(2) else None
                 
-                # FILTER: Only accept if term is proper defined term (not a phrase)
-                if self._is_proper_defined_term(term_name) and definition and len(definition) > 20:
+                # For definitions clause, be less strict
+                min_def_length = 10 if is_definitions_clause else 20
+                
+                if (self._is_proper_defined_term(term_name) and 
+                    definition and len(definition) >= min_def_length and
+                    self._is_valid_extracted_name(term_name)):
                     terms.append({"name": term_name, "definition": definition})
+                    logger.debug(f"Extracted DefinedTerm: '{term_name}' from clause {clause.id}")
             
-            # Pattern 2: ALL_CAPS terms ONLY at start of line (for definitions sections)
-            # MUCH MORE RESTRICTIVE: Only match terms that are clearly defined terms
-            # Must be at start of line, all caps or title case, 3+ letters, followed by colon
-            pattern2 = r'(?:^|\n)([A-Z][A-Z\s\'\-&]{2,45}):\s+([^\n]{20,400})'
+            # Pattern 2: Term Name: definition (colon pattern)
+            # ENHANCED: More flexible for definitions section
+            pattern2 = r'(?:^|\n)([A-Z][A-Za-z0-9\s\'\-&]{2,60}):\s+([^\n]{10,500})'
             matches2 = re.finditer(pattern2, clause.content, re.MULTILINE)
             for match in matches2:
                 term_name = match.group(1).strip()
                 definition = match.group(2).strip() if match.group(2) else None
                 
-                # STRICT FILTER: Must be proper defined term AND have substantial definition
+                # For definitions clause, be less strict
+                min_def_length = 10 if is_definitions_clause else 20
+                max_words = 10 if is_definitions_clause else 6
+                
                 if (self._is_proper_defined_term(term_name) and 
-                    definition and len(definition) > 20 and
-                    len(term_name.split()) <= 6):  # Max 6 words for term name
+                    definition and len(definition) >= min_def_length and
+                    len(term_name.split()) <= max_words and
+                    self._is_valid_extracted_name(term_name)):
                     terms.append({"name": term_name, "definition": definition})
+                    logger.debug(f"Extracted DefinedTerm (colon pattern): '{term_name}' from clause {clause.id}")
+            
+            # Pattern 3: For definitions clause, extract ALL capitalized terms
+            # ENHANCED: Extract all capitalized terms from definitions section
+            if is_definitions_clause:
+                # Pattern: Capitalized term followed by definition
+                # Match: "Business" means... or Business means... (with or without quotes)
+                pattern3 = r'\b([A-Z][A-Za-z0-9\s\'\-&]{2,50})\s+(?:means|shall mean|is defined as|shall have the meaning)\s+([^\.]{10,500})'
+                matches3 = re.finditer(pattern3, clause.content, re.IGNORECASE)
+                for match in matches3:
+                    term_name = match.group(1).strip()
+                    definition = match.group(2).strip() if match.group(2) else None
+                    
+                    # Remove quotes if present
+                    if term_name.startswith('"') and term_name.endswith('"'):
+                        term_name = term_name[1:-1]
+                    
+                    # Skip if already extracted
+                    if any(t['name'].lower() == term_name.lower() for t in terms):
+                        continue
+                    
+                    if (self._is_proper_defined_term(term_name) and 
+                        definition and len(definition) >= 10 and
+                        self._is_valid_extracted_name(term_name)):
+                        terms.append({"name": term_name, "definition": definition})
+                        logger.debug(f"Extracted DefinedTerm (definitions clause): '{term_name}' from clause {clause.id}")
+            
+            # Pattern 4: Use patterns from repository if available
+            if hasattr(self, '_current_document_title') and hasattr(self, '_current_document_type'):
+                from config.document_type_repository import get_node_patterns
+                defined_term_patterns = get_node_patterns(
+                    document_title=self._current_document_title,
+                    document_type=self._current_document_type,
+                    node_type="DefinedTerm"
+                )
+                
+                for pattern_dict in defined_term_patterns:
+                    pattern_str = pattern_dict.get("pattern", "")
+                    if not pattern_str:
+                        continue
+                    
+                    try:
+                        matches = re.finditer(pattern_str, clause.content, re.IGNORECASE | re.MULTILINE)
+                        for match in matches:
+                            # Extract name and definition based on pattern properties
+                            props = pattern_dict.get("properties", {})
+                            extract_name = props.get("extract_name")
+                            extract_definition = props.get("extract_definition")
+                            
+                            if extract_name:
+                                if isinstance(extract_name, int) and match.groups():
+                                    term_name = match.group(extract_name).strip()
+                                else:
+                                    term_name = str(extract_name)
+                            else:
+                                term_name = match.group(0).strip()
+                            
+                            definition = None
+                            if extract_definition and isinstance(extract_definition, int) and len(match.groups()) >= extract_definition:
+                                definition = match.group(extract_definition).strip()
+                            
+                            # Skip if already extracted
+                            if any(t['name'].lower() == term_name.lower() for t in terms):
+                                continue
+                            
+                            if (self._is_proper_defined_term(term_name) and 
+                                self._is_valid_extracted_name(term_name)):
+                                terms.append({"name": term_name, "definition": definition or ""})
+                                logger.debug(f"Extracted DefinedTerm (repository pattern): '{term_name}' from clause {clause.id}")
+                    except Exception as e:
+                        logger.debug(f"Error applying repository pattern {pattern_dict.get('pattern_id')}: {e}")
             
             # Remove duplicates
             seen = set()
@@ -1006,10 +1419,15 @@ class AutonomousGraphBuilder:
                     seen.add(term_key)
                     unique_terms.append(term)
             
+            if is_definitions_clause and unique_terms:
+                logger.info(f"Extracted {len(unique_terms)} DefinedTerms from definitions clause {clause.id}")
+            
             return unique_terms
             
         except Exception as e:
             logger.warning(f"Error in term extraction: {e}")
+            import traceback
+            traceback.print_exc()
             return []
     
     def _is_proper_defined_term(self, term_name: str) -> bool:
@@ -1115,6 +1533,48 @@ class AutonomousGraphBuilder:
         # Accept if it passes all filters
         return True
     
+    def _is_valid_extracted_name(self, name: str) -> bool:
+        """
+        Validate that an extracted name is not garbled OCR text.
+        Similar to template extractor validation but for graph builder.
+        
+        Args:
+            name: Name to validate
+        
+        Returns:
+            True if valid, False if garbled
+        """
+        if not name or len(name.strip()) < 2:
+            return False
+        
+        name = name.strip()
+        
+        # Reject if too long
+        if len(name) > 100:
+            return False
+        
+        # Reject if contains too many consecutive consonants (OCR garbling)
+        if re.search(r'[bcdfghjklmnpqrstvwxyzBCDFGHJKLMNPQRSTVWXYZ]{5,}', name):
+            # Allow exceptions for known valid terms
+            valid_exceptions = ['Business', 'Purchase', 'Seller', 'Buyer', 'Closing', 'Working', 'Capital']
+            if not any(term.lower() in name.lower() for term in valid_exceptions):
+                return False
+        
+        # Reject if contains too many numbers
+        if len(re.findall(r'\d', name)) > len(name) * 0.3:
+            return False
+        
+        # Reject if mostly special characters
+        special_char_count = len(re.findall(r'[^a-zA-Z0-9\s\-]', name))
+        if special_char_count > len(name) * 0.3:
+            return False
+        
+        # Reject common OCR garbage patterns
+        if re.search(r'[aeiou]{4,}', name):  # Too many consecutive vowels
+            return False
+        
+        return True
+    
     def _extract_dynamic_nodes_from_clause(
         self,
         clause: Clause,
@@ -1164,6 +1624,361 @@ class AutonomousGraphBuilder:
         except Exception as e:
             logger.warning(f"Error in dynamic node extraction: {e}")
             return []
+    
+    def _process_clauses_parallel(
+        self,
+        clauses: List[Clause],
+        document: Document,
+        matter_id: Optional[str],
+        document_type: Optional[str],
+        max_workers: int
+    ) -> List[Dict[str, Any]]:
+        """
+        Process multiple clauses in parallel for extraction.
+        
+        Args:
+            clauses: List of clauses to process
+            document: Document object
+            matter_id: Optional matter ID
+            document_type: Optional document type
+            max_workers: Number of parallel workers
+        
+        Returns:
+            List of result dictionaries, one per clause
+        """
+        results = []
+        
+        def process_single_clause(clause: Clause) -> Optional[Dict[str, Any]]:
+            """Process a single clause and return extraction results"""
+            try:
+                return self._process_single_clause_extractions(
+                    clause=clause,
+                    document=document,
+                    matter_id=matter_id,
+                    document_type=document_type
+                )
+            except Exception as e:
+                logger.warning(f"Error processing clause {clause.id} in parallel: {e}")
+                return None
+        
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            future_to_clause = {executor.submit(process_single_clause, clause): clause for clause in clauses}
+            
+            for future in as_completed(future_to_clause):
+                clause = future_to_clause[future]
+                try:
+                    result = future.result()
+                    if result:
+                        results.append(result)
+                except Exception as e:
+                    logger.warning(f"Error getting result for clause {clause.id}: {e}")
+        
+        return results
+    
+    def _process_single_clause_extractions(
+        self,
+        clause: Clause,
+        document: Document,
+        matter_id: Optional[str],
+        document_type: Optional[str]
+    ) -> Dict[str, Any]:
+        """
+        Process extractions for a single clause (used in parallel processing).
+        
+        Returns:
+            Dictionary with clause, nodes, relationships, extracted_nodes, and counts
+        """
+        result = {
+            "clause": clause,
+            "nodes": [],
+            "relationships": [],
+            "extracted_nodes": [],
+            "embedding_tasks": [],
+            "obligations_count": 0,
+            "legal_concepts_count": 0
+        }
+        
+        # Create clause node properties
+        clause_props = {
+            "id": clause.id,
+            "clause_id": clause.id,
+            "title": clause.title,
+            "clause_type": clause.clause_type,
+            "content": clause.content[:5000],
+            "document_id": document.id,
+            "version_number": 1,
+            "status": "draft",
+            "start_page": clause.start_page,
+            "end_page": clause.end_page,
+            "tenant_id": document.tenant_id,
+            "created_at": datetime.now().isoformat(),
+            "updated_at": datetime.now().isoformat(),
+            "metadata": {}
+        }
+        
+        result["nodes"].append({
+            "node_type": NodeType.CLAUSE,
+            "properties": clause_props,
+            "label": None
+        })
+        
+        result["extracted_nodes"].append({
+            "node_type": "Clause",
+            "name": clause.title,
+            "id": clause.id,
+            "clause_id": clause.id,
+            "properties": clause_props
+        })
+        
+        result["relationships"].append({
+            "source_id": document.id,
+            "target_id": clause.id,
+            "edge_type": EdgeType.DOCUMENT_HAS_CLAUSE,
+            "source_label": NodeType.DOCUMENT,
+            "target_label": NodeType.CLAUSE,
+            "properties": {}
+        })
+        
+        # Embedding task
+        if self.embedding_service:
+            embedding_text = f"{clause.title}\n{clause.content[:2000]}"
+            result["embedding_tasks"].append({
+                "clause_id": clause.id,
+                "text": embedding_text
+            })
+        
+        # Extract Terms (with caching) - Create DefinedTerm nodes
+        try:
+            terms = self._extract_terms_from_clause_cached(clause)
+            if terms:
+                for term in terms:
+                    term_name = term.get('name', '').strip()
+                    definition = term.get('definition', '').strip()
+                    
+                    if not term_name:
+                        continue
+                    
+                    # Create DefinedTerm node properties
+                    term_props = {
+                        "name": term_name,
+                        "definition": definition,
+                        "definition_source_clause": clause.id,
+                        "evidence_text": definition[:500] if definition else "",
+                        "document_id": document.id,
+                        "matter_id": matter_id,
+                        "tenant_id": document.tenant_id,
+                        "created_at": datetime.now().isoformat(),
+                        "updated_at": datetime.now().isoformat()
+                    }
+                    
+                    # Add to nodes to create
+                    result["nodes"].append({
+                        "node_type": NodeType.DEFINED_TERM,
+                        "properties": term_props,
+                        "label": None
+                    })
+                    
+                    # Create DEFINED_IN relationship
+                    result["relationships"].append({
+                        "source_id": term_name,  # Use name as unique identifier
+                        "target_id": clause.id,
+                        "edge_type": EdgeType.DEFINED_IN,
+                        "source_label": NodeType.DEFINED_TERM,
+                        "target_label": NodeType.CLAUSE,
+                        "properties": {}
+                    })
+                    
+                    # Add to extracted nodes collection
+                    result["extracted_nodes"].append({
+                        "node_type": "DefinedTerm",
+                        "name": term_name,
+                        "definition": definition,
+                        "clause_id": clause.id,
+                        "properties": term_props
+                    })
+                
+                logger.info(f"Extracted {len(terms)} DefinedTerms from clause {clause.id}: {[t.get('name') for t in terms]}")
+            else:
+                logger.debug(f"No DefinedTerms extracted from clause {clause.id}")
+        except Exception as e:
+            logger.warning(f"Error extracting terms from clause {clause.id}: {e}")
+        
+        # Extract Dynamic Nodes (with caching)
+        try:
+            dynamic_nodes = self._extract_dynamic_nodes_from_clause_cached(
+                clause=clause,
+                document=document,
+                document_type=document_type
+            )
+            if dynamic_nodes:
+                for dyn_node in dynamic_nodes:
+                    result["extracted_nodes"].append({
+                        "node_type": dyn_node.get("node_type", "Concept"),
+                        "name": dyn_node.get("extract_name") or dyn_node.get("name") or "Unknown",
+                        "id": dyn_node.get("id"),
+                        "clause_id": clause.id,
+                        "properties": dyn_node
+                    })
+        except Exception as e:
+            logger.warning(f"Error extracting dynamic nodes from clause {clause.id}: {e}")
+        
+        # Extract Obligations (with caching)
+        try:
+            obligations = self._extract_obligations_cached(
+                clause=clause,
+                document_id=document.id,
+                matter_id=matter_id
+            )
+            for obligation in obligations:
+                result["nodes"].append({
+                    "node_type": NodeType.OBLIGATION,
+                    "properties": obligation,
+                    "label": None
+                })
+                result["extracted_nodes"].append({
+                    "node_type": "Obligation",
+                    "name": obligation.get("name"),
+                    "id": obligation.get("id"),
+                    "properties": obligation
+                })
+                result["relationships"].append({
+                    "source_id": clause.id,
+                    "target_id": obligation.get("id"),
+                    "edge_type": EdgeType.RELATES_TO,
+                    "source_label": NodeType.CLAUSE,
+                    "target_label": NodeType.OBLIGATION,
+                    "properties": {}
+                })
+                result["obligations_count"] += 1
+        except Exception as e:
+            logger.warning(f"Error extracting obligations from clause {clause.id}: {e}")
+        
+        # Extract Legal Concepts (with caching)
+        try:
+            legal_concepts = self._extract_legal_concepts_cached(
+                clause=clause,
+                document_id=document.id,
+                matter_id=matter_id
+            )
+            for concept in legal_concepts:
+                result["nodes"].append({
+                    "node_type": NodeType.LEGAL_CONCEPT,
+                    "properties": concept,
+                    "label": None
+                })
+                result["extracted_nodes"].append({
+                    "node_type": "LegalConcept",
+                    "name": concept.get("name"),
+                    "id": concept.get("id"),
+                    "properties": concept
+                })
+                result["relationships"].append({
+                    "source_id": clause.id,
+                    "target_id": concept.get("id"),
+                    "edge_type": EdgeType.REFERENCED_IN,
+                    "source_label": NodeType.CLAUSE,
+                    "target_label": NodeType.LEGAL_CONCEPT,
+                    "properties": {}
+                })
+                result["legal_concepts_count"] += 1
+        except Exception as e:
+            logger.warning(f"Error extracting legal concepts from clause {clause.id}: {e}")
+        
+        return result
+    
+    def _get_cache_key(self, content: str, extraction_type: str) -> str:
+        """Generate cache key for clause content"""
+        # Use hash of content for cache key
+        content_hash = hashlib.md5(content[:1000].encode()).hexdigest()  # Use first 1000 chars
+        return f"{extraction_type}:{content_hash}"
+    
+    def _extract_terms_from_clause_cached(self, clause: Clause) -> List[Dict[str, Any]]:
+        """Extract terms with caching"""
+        cache_key = self._get_cache_key(clause.content, "terms")
+        if cache_key in self._extraction_cache:
+            return self._extraction_cache[cache_key]
+        
+        result = self._extract_terms_from_clause(clause)
+        
+        # Cache result (with size limit)
+        if len(self._extraction_cache) >= self._cache_max_size:
+            # Remove oldest entry (simple FIFO)
+            oldest_key = next(iter(self._extraction_cache))
+            del self._extraction_cache[oldest_key]
+        self._extraction_cache[cache_key] = result
+        
+        return result
+    
+    def _extract_dynamic_nodes_from_clause_cached(
+        self,
+        clause: Clause,
+        document: Document,
+        document_type: Optional[str]
+    ) -> List[Dict[str, Any]]:
+        """Extract dynamic nodes with caching"""
+        cache_key = self._get_cache_key(clause.content, f"dynamic:{document_type}")
+        if cache_key in self._extraction_cache:
+            return self._extraction_cache[cache_key]
+        
+        result = self._extract_dynamic_nodes_from_clause(clause, document, document_type)
+        
+        # Cache result
+        if len(self._extraction_cache) >= self._cache_max_size:
+            oldest_key = next(iter(self._extraction_cache))
+            del self._extraction_cache[oldest_key]
+        self._extraction_cache[cache_key] = result
+        
+        return result
+    
+    def _extract_obligations_cached(
+        self,
+        clause: Clause,
+        document_id: str,
+        matter_id: Optional[str]
+    ) -> List[Dict[str, Any]]:
+        """Extract obligations with caching"""
+        cache_key = self._get_cache_key(clause.content, "obligations")
+        if cache_key in self._extraction_cache:
+            return self._extraction_cache[cache_key]
+        
+        result = self.obligation_extractor.extract_from_clause(
+            clause=clause,
+            document_id=document_id,
+            matter_id=matter_id
+        )
+        
+        # Cache result
+        if len(self._extraction_cache) >= self._cache_max_size:
+            oldest_key = next(iter(self._extraction_cache))
+            del self._extraction_cache[oldest_key]
+        self._extraction_cache[cache_key] = result
+        
+        return result
+    
+    def _extract_legal_concepts_cached(
+        self,
+        clause: Clause,
+        document_id: str,
+        matter_id: Optional[str]
+    ) -> List[Dict[str, Any]]:
+        """Extract legal concepts with caching"""
+        cache_key = self._get_cache_key(clause.content, "legal_concepts")
+        if cache_key in self._extraction_cache:
+            return self._extraction_cache[cache_key]
+        
+        result = self.legal_concept_extractor.extract_from_clause(
+            clause=clause,
+            document_id=document_id,
+            matter_id=matter_id
+        )
+        
+        # Cache result
+        if len(self._extraction_cache) >= self._cache_max_size:
+            oldest_key = next(iter(self._extraction_cache))
+            del self._extraction_cache[oldest_key]
+        self._extraction_cache[cache_key] = result
+        
+        return result
     
     def _create_dynamic_nodes(
         self,
@@ -1311,6 +2126,248 @@ class AutonomousGraphBuilder:
         # For now, just log that this would happen
         if matter_id:
             logger.debug(f"  Would link parties to matter {matter_id}")
+    
+    def _extract_comprehensive_relationships(
+        self,
+        document_id: str,
+        matter_id: Optional[str],
+        clauses: List[Clause]
+    ) -> Dict[str, Any]:
+        """
+        Extract comprehensive relationships between nodes.
+        
+        Creates relationships:
+        - INCLUDED_IN (EconomicTerm -> EconomicTerm)
+        - CALCULATED_FROM (EconomicTerm -> EconomicTerm)
+        - SURVIVES_UNTIL (Obligation/Warranty -> TimingConcept)
+        - DUE_AT (Obligation -> TimingConcept)
+        - QUALIFIES (Qualifier -> Warranty/Clause)
+        - LIMITS (Qualifier -> Warranty/Clause)
+        """
+        summary = {
+            "total_created": 0,
+            "economic_relationships": 0,
+            "temporal_relationships": 0,
+            "qualifier_relationships": 0
+        }
+        
+        try:
+            # 1. Economic Term Relationships (INCLUDED_IN, CALCULATED_FROM)
+            economic_query = """
+            MATCH (et1:EconomicTerm), (et2:EconomicTerm)
+            WHERE et1.document_id = $document_id 
+              AND et2.document_id = $document_id
+              AND et1.name <> et2.name
+            RETURN et1.name as source_name, et2.name as target_name, et1.id as source_id, et2.id as target_id
+            """
+            economic_terms = self.neo4j.query(economic_query, {"document_id": document_id})
+            
+            # Pattern matching for economic relationships
+            for term1 in economic_terms:
+                source_name = term1.get("source_name", "").lower()
+                target_name = term1.get("target_name", "").lower()
+                
+                # INCLUDED_IN: WorkingCapital, NetDebt included in PurchasePrice
+                if any(x in source_name for x in ["working capital", "net debt", "adjustment"]) and \
+                   any(x in target_name for x in ["purchase price", "enterprise value", "price"]):
+                    try:
+                        self.neo4j.create_relationship(
+                            source_id=term1.get("source_id"),
+                            target_id=term1.get("target_id"),
+                            edge_type=EdgeType.INCLUDED_IN,
+                            source_label=NodeType.ECONOMIC_TERM,
+                            target_label=NodeType.ECONOMIC_TERM,
+                            properties={"inferred": True, "confidence": 0.85}
+                        )
+                        summary["economic_relationships"] += 1
+                        summary["total_created"] += 1
+                    except Exception:
+                        pass
+                
+                # CALCULATED_FROM: PurchasePrice calculated from EnterpriseValue + adjustments
+                if any(x in source_name for x in ["purchase price", "price"]) and \
+                   any(x in target_name for x in ["enterprise value", "working capital", "net debt"]):
+                    try:
+                        self.neo4j.create_relationship(
+                            source_id=term1.get("source_id"),
+                            target_id=term1.get("target_id"),
+                            edge_type=EdgeType.CALCULATED_FROM,
+                            source_label=NodeType.ECONOMIC_TERM,
+                            target_label=NodeType.ECONOMIC_TERM,
+                            properties={"inferred": True, "confidence": 0.85}
+                        )
+                        summary["economic_relationships"] += 1
+                        summary["total_created"] += 1
+                    except Exception:
+                        pass
+            
+            # 2. Temporal Relationships (SURVIVES_UNTIL, DUE_AT)
+            temporal_query = """
+            MATCH (obl:Obligation)
+            WHERE obl.document_id = $document_id
+            OPTIONAL MATCH (tc:TimingConcept)
+            WHERE tc.document_id = $document_id
+            RETURN obl.id as obligation_id, obl.name as obligation_name, 
+                   tc.id as timing_id, tc.name as timing_name
+            """
+            temporal_results = self.neo4j.query(temporal_query, {"document_id": document_id})
+            
+            for result in temporal_results:
+                obl_id = result.get("obligation_id")
+                timing_id = result.get("timing_id")
+                
+                if obl_id and timing_id:
+                    # Check clause content for survival language
+                    clause_content = "\n".join([c.content for c in clauses])
+                    if re.search(r'survive|survival', clause_content, re.IGNORECASE):
+                        try:
+                            self.neo4j.create_relationship(
+                                source_id=obl_id,
+                                target_id=timing_id,
+                                edge_type=EdgeType.SURVIVES_UNTIL,
+                                source_label=NodeType.OBLIGATION,
+                                target_label=NodeType.TIMING_CONCEPT,
+                                properties={"inferred": True, "confidence": 0.8}
+                            )
+                            summary["temporal_relationships"] += 1
+                            summary["total_created"] += 1
+                        except Exception:
+                            pass
+            
+            # 3. Qualifier Relationships (QUALIFIES, LIMITS)
+            qualifier_query = """
+            MATCH (q:Qualifier)
+            WHERE q.document_id = $document_id
+            OPTIONAL MATCH (c:Clause)
+            WHERE c.document_id = $document_id
+            RETURN q.id as qualifier_id, q.name as qualifier_name, 
+                   c.id as clause_id, c.title as clause_title
+            """
+            qualifier_results = self.neo4j.query(qualifier_query, {"document_id": document_id})
+            
+            for result in qualifier_results:
+                qualifier_id = result.get("qualifier_id")
+                clause_id = result.get("clause_id")
+                
+                if qualifier_id and clause_id:
+                    # Check if clause contains warranty language
+                    clause = next((c for c in clauses if c.id == clause_id), None)
+                    if clause and re.search(r'warranty|representation', clause.content, re.IGNORECASE):
+                        try:
+                            self.neo4j.create_relationship(
+                                source_id=qualifier_id,
+                                target_id=clause_id,
+                                edge_type=EdgeType.QUALIFIES,
+                                source_label=NodeType.QUALIFIER,
+                                target_label=NodeType.CLAUSE,
+                                properties={"inferred": True, "confidence": 0.85}
+                            )
+                            summary["qualifier_relationships"] += 1
+                            summary["total_created"] += 1
+                        except Exception:
+                            pass
+            
+        except Exception as e:
+            logger.warning(f"Error in comprehensive relationship extraction: {e}")
+        
+        return summary
+    
+    def _normalize_entities(self, document_id: str) -> Dict[str, Any]:
+        """
+        Normalize and merge duplicate entities (e.g., "Seller", "Theeellr S", "rSeell").
+        
+        Uses fuzzy matching and common patterns to identify duplicates.
+        """
+        summary = {"merged_count": 0}
+        
+        try:
+            # Get all Party nodes for this document
+            party_query = """
+            MATCH (p:Party)
+            WHERE p.document_id = $document_id
+            RETURN p.id as party_id, p.name as party_name
+            """
+            parties = self.neo4j.query(party_query, {"document_id": document_id})
+            
+            # Group parties by normalized name
+            normalized_groups = {}
+            for party in parties:
+                name = party.get("party_name", "").strip()
+                if not name:
+                    continue
+                
+                # Normalize name (lowercase, remove extra spaces, common OCR errors)
+                normalized = name.lower().strip()
+                normalized = re.sub(r'\s+', ' ', normalized)  # Remove extra spaces
+                normalized = re.sub(r'[^\w\s]', '', normalized)  # Remove punctuation
+                
+                # Common OCR error patterns
+                ocr_corrections = {
+                    "theeellr": "seller",
+                    "rseell": "seller",
+                    "buyer": "buyer",
+                    "seler": "seller",
+                    "byuer": "buyer"
+                }
+                
+                for error, correct in ocr_corrections.items():
+                    if error in normalized:
+                        normalized = normalized.replace(error, correct)
+                
+                # Group by normalized name
+                if normalized not in normalized_groups:
+                    normalized_groups[normalized] = []
+                normalized_groups[normalized].append({
+                    "id": party.get("party_id"),
+                    "original_name": name
+                })
+            
+            # Merge duplicates (keep first, merge relationships to others)
+            for normalized_name, party_list in normalized_groups.items():
+                if len(party_list) > 1:
+                    # Keep the first party as canonical
+                    canonical_party = party_list[0]
+                    duplicates = party_list[1:]
+                    
+                    logger.info(f"Merging {len(duplicates)} duplicate parties into '{canonical_party['original_name']}'")
+                    
+                    for duplicate in duplicates:
+                        # Merge relationships from duplicate to canonical
+                        merge_query = """
+                        MATCH (dup:Party {id: $dup_id})
+                        MATCH (canon:Party {id: $canon_id})
+                        WITH dup, canon
+                        OPTIONAL MATCH (dup)-[r]->(target)
+                        WHERE NOT EXISTS((canon)-[:OBLIGATED_TO|PARTY_TO|BACKED_BY]->(target))
+                        CREATE (canon)-[r2:OBLIGATED_TO|PARTY_TO|BACKED_BY {
+                            created_by: 'entity_normalization',
+                            merged_from: dup.id
+                        }]->(target)
+                        WITH dup, canon
+                        OPTIONAL MATCH (source)-[r]->(dup)
+                        WHERE NOT EXISTS((source)-[:OBLIGATED_TO|PARTY_TO|BACKED_BY]->(canon))
+                        CREATE (source)-[r2:OBLIGATED_TO|PARTY_TO|BACKED_BY {
+                            created_by: 'entity_normalization',
+                            merged_from: dup.id
+                        }]->(canon)
+                        WITH dup
+                        DELETE dup
+                        RETURN count(*) as merged
+                        """
+                        try:
+                            result = self.neo4j.query(merge_query, {
+                                "dup_id": duplicate["id"],
+                                "canon_id": canonical_party["id"]
+                            })
+                            if result:
+                                summary["merged_count"] += 1
+                        except Exception as e:
+                            logger.warning(f"Error merging party {duplicate['original_name']}: {e}")
+            
+        except Exception as e:
+            logger.warning(f"Error in entity normalization: {e}")
+        
+        return summary
     
     def _apply_hybrid_enhancement(
         self,

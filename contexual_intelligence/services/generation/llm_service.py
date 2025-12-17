@@ -173,11 +173,15 @@ class LLMService:
             logger.debug(f"OpenAI API call: max_tokens={max_tokens}, prompt_length={len(prompt)}")
             
             # Timeout is already set in client initialization (300 seconds)
+            import time
+            start_time = time.time()
             try:
                 response = self.client.chat.completions.create(**kwargs)
+                duration = time.time() - start_time
+                logger.info(f"OpenAI API call completed in {duration:.2f}s (model: {self.model})")
             except Exception as e:
-                # Log the exact error and model being used
-                logger.error(f"OpenAI API error with model={self.model!r}: {e}")
+                duration = time.time() - start_time
+                logger.error(f"OpenAI API error after {duration:.2f}s with model={self.model!r}: {e}")
                 raise
             
             if not response or not response.choices:
@@ -210,8 +214,11 @@ class LLMService:
     
     def _generate_anthropic(self, prompt: str, system_prompt: Optional[str], max_tokens: int) -> str:
         """Generate text using Anthropic"""
+        import time
+        logger = logging.getLogger(__name__)
         system_message = system_prompt or ""
         
+        start_time = time.time()
         response = self.client.messages.create(
             model=self.model,
             max_tokens=max_tokens,
@@ -219,6 +226,8 @@ class LLMService:
             system=system_message,
             messages=[{"role": "user", "content": prompt}]
         )
+        duration = time.time() - start_time
+        logger.info(f"Anthropic API call completed in {duration:.2f}s (model: {self.model})")
         
         return response.content[0].text
     

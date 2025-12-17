@@ -290,19 +290,31 @@ class ClauseSegmentationService:
         """
         sections = []
         
-        # Pattern for section headers
+        # Pattern for section headers - More lenient to handle OCR errors
         section_patterns = [
-            r'\n\s*(?:SECTION|ARTICLE|Section|Article)\s+[IVX\d]+[.:]\s+[A-Z][^\n]*\n',  # SECTION I: Title
-            r'\n\s*\d+[.)]\s+[A-Z][^\n]*\n',  # 1. Title
-            r'\n\s*[a-z][.)]\s+[A-Z][^\n]*\n',  # a. Title
-            r'\n\s*\([a-z\d]+\)\s+[A-Z][^\n]*\n',  # (a) Title
+            r'\n\s*(?:SECTION|ARTICLE|Section|Article|SECTI0N|ARTICL|Secti0n)\s+[IVX\d]+[.:]\s+[A-Z][^\n]*\n',  # SECTION I: Title (with OCR errors)
+            r'\n\s*\d+[.)]\s+[A-Z][^\n]{5,}\n',  # 1. Title (more lenient)
+            r'\n\s*[a-z][.)]\s+[A-Z][^\n]{5,}\n',  # a. Title
+            r'\n\s*\([a-z\d]+\)\s+[A-Z][^\n]{5,}\n',  # (a) Title
+            r'\n\s*\d+\.\s+[A-Z][^\n]{5,}\n',  # 1. Title (with period)
+            r'\n\s*\d+\s+[A-Z][^\n]{5,}\n',  # 1 Title (without punctuation - OCR error)
+            r'\n\s*[A-Z][A-Z\s]{3,}:\s*\n',  # ALL CAPS HEADER: (for definitions sections)
         ]
         
         # Find all section boundaries
         boundaries = [0]  # Start with beginning of document
         
         for pattern in section_patterns:
-            for match in re.finditer(pattern, content):
+            for match in re.finditer(pattern, content, re.IGNORECASE):
+                boundaries.append(match.start())
+        
+        # Also look for common legal document markers that might be missed
+        # Look for numbered items at start of lines (more lenient)
+        numbered_pattern = r'\n\s*(\d{1,2})[.)\s]+([A-Z][^\n]{10,})'
+        for match in re.finditer(numbered_pattern, content):
+            # Check if this looks like a section header (capitalized, reasonable length)
+            potential_title = match.group(2).strip()
+            if len(potential_title) > 10 and len(potential_title) < 200:
                 boundaries.append(match.start())
         
         boundaries.append(len(content))  # End with end of document
@@ -314,13 +326,31 @@ class ClauseSegmentationService:
             end = boundaries[i + 1]
             section_text = content[start:end].strip()
             
-            if section_text and len(section_text) > 50:  # Minimum section length
+            # More lenient minimum length - accept shorter sections too
+            if section_text and len(section_text) > 30:  # Reduced from 50 to 30
                 sections.append((section_text, start, end))
         
-        # If no sections found, treat entire document as one section
+        # If no sections found, split by double newlines or page breaks
+        if not sections or len(sections) < 3:
+            logger.debug("Few sections found with patterns, trying alternative splitting")
+            # Split by double newlines
+            alt_sections = re.split(r'\n\n+', content)
+            current_pos = 0
+            for alt_section in alt_sections:
+                alt_section = alt_section.strip()
+                if alt_section and len(alt_section) > 100:  # Minimum length for alternative
+                    start_pos = content.find(alt_section, current_pos)
+                    if start_pos != -1:
+                        end_pos = start_pos + len(alt_section)
+                        sections.append((alt_section, start_pos, end_pos))
+                        current_pos = end_pos
+        
+        # If still no sections found, treat entire document as one section
         if not sections:
+            logger.warning("No sections found, treating entire document as one clause")
             sections.append((content, 0, len(content)))
         
+        logger.debug(f"Split document into {len(sections)} potential sections")
         return sections
     
     def _classify_clause_type(self, section_text: str) -> Optional[str]:

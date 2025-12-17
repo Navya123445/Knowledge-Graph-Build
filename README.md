@@ -19,7 +19,7 @@ Complete step-by-step guide to run the full pipeline: Document Ingestion → Gra
 
 ```bash
 cd qlaws-graph
-docker-compose up -d
+docker compose up -d
 ```
 
 **Verify Neo4j is running:**
@@ -31,8 +31,8 @@ docker-compose up -d
 ### 1.2 Start PostgreSQL & Redis (Multi-Tenant Services)
 
 ```bash
-cd qlaws-mulit-tenant
-docker-compose up -d
+cd qlaws-mulit-tenant_v2
+docker compose up -d
 ```
 
 **Verify services:**
@@ -289,7 +289,7 @@ ontology_multi_tenant/
 ├── qlaws-graph/               # Neo4j Docker setup
 │   └── docker-compose.yml     # Neo4j container
 │
-└── qlaws-mulit-tenant/        # Multi-tenant backend
+└── qlaws-mulit-tenant_v2/     # Multi-tenant backend
     └── docker-compose.yml     # PostgreSQL & Redis
 ```
 
@@ -304,7 +304,7 @@ docker ps | grep neo4j
 
 # Restart Neo4j
 cd qlaws-graph
-docker-compose restart
+docker compose restart
 ```
 
 ### Missing OpenAI API Key

@@ -38,6 +38,11 @@ from config.ontology_schema import MatterNode, DocumentNode
 # Import authentication from qlaws-multi-tenant_v2 integration
 from api.auth import get_authenticated_user, get_optional_auth, require_permission
 
+# Optional OpenTelemetry setup (if not using opentelemetry-instrument wrapper)
+# Uncomment to enable programmatic OpenTelemetry initialization
+# from opentelemetry_config import setup_opentelemetry
+# setup_opentelemetry()
+
 logger = logging.getLogger(__name__)
 
 # Add qlaws-multi-tenant_v2 to path for middleware

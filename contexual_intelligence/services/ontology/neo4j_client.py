@@ -314,32 +314,58 @@ class Neo4jClient:
                 if serialized_properties:
                     rel_props = " {" + ", ".join([f"{k}: ${k}" for k in serialized_properties.keys()]) + "}"
                 
-                # Determine property names for matching based on node types
-                # Document nodes use document_id, Clause nodes use clause_id, DecisionAtom uses atom_id, others use id
-                source_prop = "document_id" if source_label == NodeType.DOCUMENT else (
-                    "clause_id" if source_label == NodeType.CLAUSE else (
-                        "atom_id" if source_label == NodeType.DECISION_ATOM else (
-                            "matter_id" if source_label == NodeType.MATTER else "id"
-                        )
-                    )
-                )
-                target_prop = "document_id" if target_label == NodeType.DOCUMENT else (
-                    "clause_id" if target_label == NodeType.CLAUSE else (
-                        "atom_id" if target_label == NodeType.DECISION_ATOM else (
-                            "matter_id" if target_label == NodeType.MATTER else "id"
-                        )
-                    )
-                )
+                # Use the same unique property mapping as create_node for consistency
+                unique_property_map = {
+                    "Matter": "matter_id",
+                    "Document": "document_id",
+                    "Clause": "clause_id",
+                    "DefinedTerm": "name",
+                    "LegalConcept": "name",
+                    "EconomicTerm": "name",
+                    "Obligation": "obligation_id",
+                    "ObligationSet": "obligation_set_id",
+                    "Party": "party_id",
+                    "LegalEntity": "entity_id",
+                    "Qualifier": "qualifier_id",
+                    "TimingConcept": "timing_id",
+                    "EventConcept": "event_id",
+                    "ContractualObject": "object_id",
+                    "DeliverableObject": "deliverable_id",
+                    "DecisionAtom": "atom_id",
+                    "Policy": "policy_id",
+                    "Condition": "condition_id",
+                    "Indemnity": "indemnity_id",
+                    "Warranty": "warranty_id",
+                    "ContextualConcept": "name",
+                    "MetaConcept": "name",
+                }
                 
-                # Try matching with specific property first, fallback to id
-                # For DecisionAtom, also check atom_id property
-                source_where = f"a.{source_prop} = $source_id OR a.id = $source_id"
+                # Get unique property for source and target, with fallback to id
+                source_unique_prop = unique_property_map.get(source_label.value, "id")
+                target_unique_prop = unique_property_map.get(target_label.value, "id")
+                
+                # Build WHERE clauses that try multiple matching strategies
+                # Try unique property first, then id, then other common properties
+                source_conditions = [f"a.{source_unique_prop} = $source_id"]
+                if source_unique_prop != "id":
+                    source_conditions.append("a.id = $source_id")
+                # Add specific property checks for common types
                 if source_label == NodeType.DECISION_ATOM:
-                    source_where = f"a.{source_prop} = $source_id OR a.id = $source_id OR a.atom_id = $source_id"
+                    source_conditions.append("a.atom_id = $source_id")
+                elif source_label == NodeType.CLAUSE:
+                    source_conditions.append("a.clause_id = $source_id")
                 
-                target_where = f"b.{target_prop} = $target_id OR b.id = $target_id"
+                target_conditions = [f"b.{target_unique_prop} = $target_id"]
+                if target_unique_prop != "id":
+                    target_conditions.append("b.id = $target_id")
+                # Add specific property checks for common types
                 if target_label == NodeType.DECISION_ATOM:
-                    target_where = f"b.{target_prop} = $target_id OR b.id = $target_id OR b.atom_id = $target_id"
+                    target_conditions.append("b.atom_id = $target_id")
+                elif target_label == NodeType.CLAUSE:
+                    target_conditions.append("b.clause_id = $target_id")
+                
+                source_where = " OR ".join(source_conditions)
+                target_where = " OR ".join(target_conditions)
                 
                 query = f"""
                     MATCH (a:{source_label.value})
@@ -401,12 +427,14 @@ class Neo4jClient:
             return 0
         
         created_count = 0
+        batch_start = time.time()
         
         # Process in batches
         for i in range(0, len(relationships), batch_size):
             batch = relationships[i:i + batch_size]
             
             try:
+                batch_op_start = time.time()
                 with self.driver.session(database=self.database) as session:
                     # Prepare batch data
                     batch_data = []
@@ -547,7 +575,8 @@ class Neo4jClient:
                     except Exception as e2:
                         logger.debug(f"Failed to create relationship individually: {e2}")
         
-        logger.info(f"Batch created {created_count} out of {len(relationships)} relationships")
+        batch_duration = time.time() - batch_start
+        logger.info(f"Batch created {created_count} out of {len(relationships)} relationships in {batch_duration:.2f}s (avg: {batch_duration/max(len(relationships), 1)*1000:.1f}ms per relationship)")
         return created_count
     
     def batch_create_nodes(
@@ -578,6 +607,7 @@ class Neo4jClient:
             return 0
         
         created_count = 0
+        batch_start = time.time()
         
         # Map node types to their unique property names
         unique_property_map = {
@@ -715,7 +745,8 @@ class Neo4jClient:
                             logger.warning(f"Failed to create node individually: {e2}")
                     continue
         
-        logger.info(f"Batch created {created_count} out of {len(nodes)} nodes")
+        batch_duration = time.time() - batch_start
+        logger.info(f"Batch created {created_count} out of {len(nodes)} nodes in {batch_duration:.2f}s (avg: {batch_duration/max(len(nodes), 1)*1000:.1f}ms per node)")
         return created_count
     
     def query(
@@ -741,6 +772,7 @@ class Neo4jClient:
         parameters = parameters or {}
         
         try:
+            query_start = time.time()
             with self.driver.session(database=self.database) as session:
                 result = session.run(cypher_query, parameters)
                 records = []
@@ -752,11 +784,17 @@ class Neo4jClient:
                         record_dict[key] = record[key]
                     records.append(record_dict)
                 
-                logger.debug(f"Query returned {len(records)} records")
+                query_duration = time.time() - query_start
+                # Log slow queries (>0.1s) for performance monitoring
+                if query_duration > 0.1:
+                    logger.debug(f"Neo4j query took {query_duration:.3f}s, returned {len(records)} records")
+                else:
+                    logger.debug(f"Query returned {len(records)} records")
                 return records
                 
         except Exception as e:
-            logger.error(f"Error executing query: {e}")
+            query_duration = time.time() - query_start if 'query_start' in locals() else 0
+            logger.error(f"Error executing query after {query_duration:.3f}s: {e}")
             return []
     
     def initialize_schema(self) -> bool:

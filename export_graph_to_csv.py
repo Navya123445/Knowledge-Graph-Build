@@ -12,8 +12,11 @@ from datetime import datetime
 from typing import Dict, Any, List, Optional
 import logging
 
-# Add project root to path
-project_root = Path(__file__).parent
+# Get script location and project root
+script_dir = Path(__file__).parent
+project_root = script_dir / "contexual_intelligence"
+
+# Add contexual_intelligence to path for imports
 sys.path.insert(0, str(project_root))
 
 from services.ontology.neo4j_client import Neo4jClient
@@ -42,14 +45,20 @@ def export_graph_to_csv(matter_id: Optional[str] = None, document_id: Optional[s
         where_clauses = []
         params = {}
         
-        if matter_id:
-            where_clauses.append("n.matter_id = $matter_id")
+        # FIX: Use OR logic when both filters provided to ensure DefinedTerm nodes are included
+        # DefinedTerm nodes may have document_id but not matter_id
+        if matter_id and document_id:
+            where_clause = "(n.matter_id = $matter_id OR n.document_id = $document_id)"
             params["matter_id"] = matter_id
-        if document_id:
-            where_clauses.append("n.document_id = $document_id")
             params["document_id"] = document_id
-        
-        where_clause = " AND ".join(where_clauses) if where_clauses else "1=1"
+        elif matter_id:
+            where_clause = "n.matter_id = $matter_id"
+            params["matter_id"] = matter_id
+        elif document_id:
+            where_clause = "n.document_id = $document_id"
+            params["document_id"] = document_id
+        else:
+            where_clause = "1=1"
         
         nodes_query = f"""
         MATCH (n)
@@ -65,14 +74,19 @@ def export_graph_to_csv(matter_id: Optional[str] = None, document_id: Optional[s
         edge_where_clauses = []
         edge_params = {}
         
-        if matter_id:
-            edge_where_clauses.append("(a.matter_id = $matter_id OR b.matter_id = $matter_id)")
+        # FIX: Use OR logic when both filters provided to ensure edges are included
+        if matter_id and document_id:
+            edge_where_clause = "((a.matter_id = $matter_id OR b.matter_id = $matter_id) OR (a.document_id = $document_id OR b.document_id = $document_id))"
             edge_params["matter_id"] = matter_id
-        if document_id:
-            edge_where_clauses.append("(a.document_id = $document_id OR b.document_id = $document_id)")
             edge_params["document_id"] = document_id
-        
-        edge_where_clause = " AND ".join(edge_where_clauses) if edge_where_clauses else "1=1"
+        elif matter_id:
+            edge_where_clause = "(a.matter_id = $matter_id OR b.matter_id = $matter_id)"
+            edge_params["matter_id"] = matter_id
+        elif document_id:
+            edge_where_clause = "(a.document_id = $document_id OR b.document_id = $document_id)"
+            edge_params["document_id"] = document_id
+        else:
+            edge_where_clause = "1=1"
         
         edges_query = f"""
         MATCH (a)-[r]->(b)
@@ -154,7 +168,7 @@ def export_graph_to_csv(matter_id: Optional[str] = None, document_id: Optional[s
                     "Confidence": node_dict.get("confidence_score", ""),
                     "Context": (node_dict.get("metadata", {}).get("context", "") if isinstance(node_dict.get("metadata"), dict) else "")[:200],
                 })
-            elif node_type == "Term":
+            elif node_type == "Term" or node_type == "DefinedTerm":
                 row.update({
                     "Term_Name": node_dict.get("name", ""),
                     "Definition": (node_dict.get("definition", "") or "")[:200],
@@ -216,7 +230,7 @@ def export_graph_to_csv(matter_id: Optional[str] = None, document_id: Optional[s
                 row["Source_Label"] = source_node.get("title", "") or source_node.get("clause_type", "")
             elif source_type == "DecisionAtom":
                 row["Source_Label"] = source_node.get("name", "")
-            elif source_type == "Term":
+            elif source_type == "Term" or source_type == "DefinedTerm":
                 row["Source_Label"] = source_node.get("name", "")
             else:
                 row["Source_Label"] = source_id
@@ -230,7 +244,7 @@ def export_graph_to_csv(matter_id: Optional[str] = None, document_id: Optional[s
                 row["Target_Label"] = target_node.get("title", "") or target_node.get("clause_type", "")
             elif target_type == "DecisionAtom":
                 row["Target_Label"] = target_node.get("name", "")
-            elif target_type == "Term":
+            elif target_type == "Term" or target_type == "DefinedTerm":
                 row["Target_Label"] = target_node.get("name", "")
             else:
                 row["Target_Label"] = target_id
@@ -291,6 +305,236 @@ def export_graph_to_csv(matter_id: Optional[str] = None, document_id: Optional[s
     except Exception as e:
         logger.error(f"Error exporting graph: {e}", exc_info=True)
         return None
+    finally:
+        client.close()
+
+
+def export_graph_to_reference_format(
+    matter_id: Optional[str] = None,
+    document_id: Optional[str] = None,
+    output_dir: Optional[str] = None
+) -> Dict[str, str]:
+    """
+    Export graph in reference format: 3 separate CSV files matching Zephyr reference.
+    
+    Args:
+        matter_id: Optional matter ID to filter by
+        document_id: Optional document ID to filter by
+        output_dir: Optional output directory (defaults to output folder)
+        
+    Returns:
+        Dictionary with paths to the 3 exported files
+    """
+    client = Neo4jClient()
+    if not client.connect():
+        logger.error("Failed to connect to Neo4j")
+        return {}
+    
+    try:
+        # Determine output directory
+        if not output_dir:
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            matter_suffix = f"_{matter_id}" if matter_id else ""
+            doc_suffix = f"_{document_id}" if document_id else ""
+            output_dir = project_root / "output" / f"ontology_export{matter_suffix}{doc_suffix}_{timestamp}"
+        else:
+            output_dir = Path(output_dir)
+        
+        output_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Build where clauses
+        where_clauses = []
+        params = {}
+        
+        if matter_id:
+            where_clauses.append("n.matter_id = $matter_id")
+            params["matter_id"] = matter_id
+        if document_id:
+            where_clauses.append("n.document_id = $document_id")
+            params["document_id"] = document_id
+        
+        where_clause = " AND ".join(where_clauses) if where_clauses else "1=1"
+        
+        # 1. Export Dictionary Table (Node Type definitions)
+        logger.info("Exporting Dictionary Table...")
+        dict_table_rows = []
+        
+        # Get unique node types from graph
+        node_types_query = f"""
+        MATCH (n)
+        WHERE {where_clause}
+        RETURN DISTINCT labels(n)[0] as node_type
+        ORDER BY node_type
+        """
+        node_types_result = client.query(node_types_query, params)
+        
+        # Dictionary Table structure from reference
+        for record in node_types_result:
+            node_type = record.get("node_type", "")
+            if not node_type:
+                continue
+            
+            # Get allowed properties, edges from ontology schema or edge mappings
+            dict_row = {
+                "Node_Type": node_type,
+                "Allowed_Properties": "",  # Would need to query schema
+                "Disallowed_Properties": "",
+                "Allowed_Edges_Out": "",
+                "Allowed_Edges_In": "",
+                "Examples": "",
+                "AntiPatterns": ""
+            }
+            dict_table_rows.append(dict_row)
+        
+        dict_table_file = output_dir / "Dictionary_Table.csv"
+        with open(dict_table_file, 'w', newline='', encoding='utf-8') as f:
+            if dict_table_rows:
+                writer = csv.DictWriter(f, fieldnames=dict_table_rows[0].keys())
+                writer.writeheader()
+                writer.writerows(dict_table_rows)
+        
+        logger.info(f"✅ Dictionary Table exported: {dict_table_file} ({len(dict_table_rows)} rows)")
+        
+        # 2. Export Nodes (matching reference format)
+        logger.info("Exporting Nodes...")
+        nodes_query = f"""
+        MATCH (n)
+        WHERE {where_clause}
+        RETURN labels(n)[0] as node_type, n
+        ORDER BY labels(n)[0], COALESCE(n.created_at, '')
+        """
+        nodes_result = client.query(nodes_query, params)
+        
+        nodes_rows = []
+        for record in nodes_result:
+            node_type = record.get("node_type", "")
+            node = dict(record.get("n", {}))
+            
+            # Extract evidence text (first 10 words, last 5 words)
+            content = node.get("content", "") or node.get("description", "") or node.get("definition", "") or ""
+            words = content.split()
+            evidence_first_10 = " ".join(words[:10]) if len(words) >= 10 else content[:100]
+            evidence_last_5 = " ".join(words[-5:]) if len(words) >= 5 else content[-50:]
+            
+            node_row = {
+                "Node_ID": node.get("id", ""),
+                "Node_Label": node.get("name") or node.get("title", ""),
+                "Node_Type": node_type,
+                "Ontology_Layer": "",  # Would need to determine from node type
+                "Definition_Source_Clause": node.get("clause_id", ""),
+                "Evidence_Text_First_10_Words": evidence_first_10,
+                "Evidence_Text_Last_5_Words": evidence_last_5,
+                "Page_Number": node.get("page_number", ""),
+                "Connected_Clauses": node.get("clause_id", ""),
+                "Referential_Usage_Count": "",
+                "Is_Ontology_Node": "Yes" if node.get("ontology_level") else "No",
+                "Critical_Importance": node.get("critical_importance", ""),
+                "Added_In_Phase": "Phase 1",
+                "Notes": ""
+            }
+            nodes_rows.append(node_row)
+        
+        nodes_file = output_dir / "Nodes.csv"
+        with open(nodes_file, 'w', newline='', encoding='utf-8') as f:
+            if nodes_rows:
+                writer = csv.DictWriter(f, fieldnames=nodes_rows[0].keys())
+                writer.writeheader()
+                writer.writerows(nodes_rows)
+        
+        logger.info(f"✅ Nodes exported: {nodes_file} ({len(nodes_rows)} rows)")
+        
+        # 3. Export Edges (matching reference format)
+        logger.info("Exporting Edges...")
+        edge_where_clauses = []
+        edge_params = {}
+        
+        if matter_id:
+            edge_where_clauses.append("(a.matter_id = $matter_id OR b.matter_id = $matter_id)")
+            edge_params["matter_id"] = matter_id
+        if document_id:
+            edge_where_clauses.append("(a.document_id = $document_id OR b.document_id = $document_id)")
+            edge_params["document_id"] = document_id
+        
+        edge_where_clause = " AND ".join(edge_where_clauses) if edge_where_clauses else "1=1"
+        
+        edges_query = f"""
+        MATCH (a)-[r]->(b)
+        WHERE {edge_where_clause}
+        RETURN 
+            type(r) as edge_type,
+            labels(a)[0] as source_type,
+            COALESCE(a.id, a.matter_id, a.document_id, '') as source_id,
+            a.name as source_name,
+            a.title as source_title,
+            labels(b)[0] as target_type,
+            COALESCE(b.id, b.matter_id, b.document_id, '') as target_id,
+            b.name as target_name,
+            b.title as target_title,
+            properties(r) as edge_props,
+            a.clause_id as source_clause_id,
+            b.clause_id as target_clause_id
+        ORDER BY type(r)
+        """
+        
+        edges_result = client.query(edges_query, edge_params)
+        
+        edges_rows = []
+        edge_counter = 1
+        for record in edges_result:
+            edge_type = record.get("edge_type", "")
+            source_type = record.get("source_type", "")
+            source_id = record.get("source_id", "")
+            source_name = record.get("source_name") or record.get("source_title", "")
+            target_type = record.get("target_type", "")
+            target_id = record.get("target_id", "")
+            target_name = record.get("target_name") or record.get("target_title", "")
+            edge_props = record.get("edge_props", {})
+            clause_ref = record.get("source_clause_id") or record.get("target_clause_id", "")
+            
+            # Extract evidence text from edge properties or source node
+            evidence_text = edge_props.get("evidence_text", "") or edge_props.get("context", "")
+            words = evidence_text.split()
+            evidence_first_10 = " ".join(words[:10]) if len(words) >= 10 else evidence_text[:100]
+            evidence_last_5 = " ".join(words[-5:]) if len(words) >= 5 else evidence_text[-50:]
+            
+            edge_row = {
+                "Edge_ID": f"EDGE_{edge_counter:04d}",
+                "Source_Node": f"{source_type}:{source_id}",
+                "Edge_Type": edge_type,
+                "Target_Node": f"{target_type}:{target_id}",
+                "Edge_Label": edge_type.lower().replace("_", " "),
+                "Clause_Reference": clause_ref,
+                "Evidence_Text_First_10_Words": evidence_first_10,
+                "Evidence_Text_Last_5_Words": evidence_last_5,
+                "Page_Number": edge_props.get("page_number", ""),
+                "Edge_Cardinality": edge_props.get("cardinality", "1:N"),
+                "Temporal_Logic": edge_props.get("temporal_logic", "Static"),
+                "Causal_Dependency": edge_props.get("causal_dependency", "None"),
+                "Status": "Phase 1",
+                "Notes": edge_props.get("notes", "")
+            }
+            edges_rows.append(edge_row)
+            edge_counter += 1
+        
+        edges_file = output_dir / "Edges.csv"
+        with open(edges_file, 'w', newline='', encoding='utf-8') as f:
+            if edges_rows:
+                writer = csv.DictWriter(f, fieldnames=edges_rows[0].keys())
+                writer.writeheader()
+                writer.writerows(edges_rows)
+        
+        logger.info(f"✅ Edges exported: {edges_file} ({len(edges_rows)} rows)")
+        
+        return {
+            "dictionary_table": str(dict_table_file),
+            "nodes": str(nodes_file),
+            "edges": str(edges_file),
+            "output_dir": str(output_dir)
+        }
+        
+    except Exception as e:
+        logger.error(f"Error exporting graph in reference format: {e}", exc_info=True)
+        return {}
     finally:
         client.close()
 

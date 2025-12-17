@@ -25,8 +25,15 @@ python-multipart>=0.0.6
 # ============================================================================
 
 # PDF Processing
+# PyMuPDF (fitz) - Fastest PDF library, primary choice
+PyMuPDF>=1.23.0
+# Fallback options
 pdfplumber>=0.10.0
 PyPDF2>=3.0.0
+
+# OCR Processing (for scanned/image-based PDFs)
+easyocr>=1.7.0  # Free, offline OCR engine (supports 80+ languages)
+Pillow>=10.0.0  # Image processing for OCR
 
 # DOCX Processing
 python-docx>=1.1.0
@@ -118,3 +125,22 @@ asyncpg>=0.28.0
 
 # Redis (for caching)
 redis>=5.0.0
+
+# ============================================================================
+# OpenTelemetry Observability
+# ============================================================================
+# OpenTelemetry Distribution (includes API, SDK, and bootstrap tools)
+opentelemetry-distro>=0.45b0
+# OTLP Exporter for sending telemetry data
+opentelemetry-exporter-otlp>=1.22.0
+# FastAPI instrumentation
+opentelemetry-instrumentation-fastapi>=0.43b0
+# Requests instrumentation (for HTTP calls)
+opentelemetry-instrumentation-requests>=0.43b0
+# SQLAlchemy instrumentation (for database queries)
+opentelemetry-instrumentation-sqlalchemy>=0.43b0
+# PostgreSQL instrumentation
+opentelemetry-instrumentation-psycopg2>=0.43b0
+# Redis instrumentation
+opentelemetry-instrumentation-redis>=0.43b0
+

@@ -366,6 +366,74 @@ class TemplateExtractor:
         # Deduplicate nodes (same type and key property)
         return self._deduplicate_nodes(extracted_nodes)
     
+    def _is_valid_node_name(self, name: str) -> bool:
+        """
+        Validate that an extracted node name is not garbled OCR text.
+        
+        Args:
+            name: Node name to validate
+        
+        Returns:
+            True if valid, False if garbled
+        """
+        if not name or len(name.strip()) < 2:
+            return False
+        
+        name = name.strip()
+        
+        # Reject if too long (likely a sentence, not a term)
+        if len(name) > 100:
+            return False
+        
+        # Reject if contains too many consecutive consonants (OCR garbling)
+        # Pattern: 4+ consecutive consonants (excluding common legal terms)
+        if re.search(r'[bcdfghjklmnpqrstvwxyzBCDFGHJKLMNPQRSTVWXYZ]{4,}', name):
+            # Allow exceptions for known valid terms
+            valid_exceptions = ['Business', 'Purchase', 'Seller', 'Buyer', 'Closing', 'Working']
+            if not any(term.lower() in name.lower() for term in valid_exceptions):
+                return False
+        
+        # Reject if contains too many numbers (likely not a term name)
+        if len(re.findall(r'\d', name)) > len(name) * 0.3:
+            return False
+        
+        # Reject if mostly special characters
+        special_char_count = len(re.findall(r'[^a-zA-Z0-9\s\-]', name))
+        if special_char_count > len(name) * 0.3:
+            return False
+        
+        # Reject if contains common OCR garbage patterns
+        garbage_patterns = [
+            r'^[a-z]{1,2}\s+[a-z]{1,2}\s+[a-z]{1,2}$',  # Too many single/double letter words
+            r'[aeiou]{4,}',  # Too many consecutive vowels (unlikely in English)
+            r'[^aeiouAEIOU]{6,}',  # Too many consecutive consonants
+            r'^\s*[^\w\s]+\s*$',  # Only special characters
+        ]
+        
+        for pattern in garbage_patterns:
+            if re.match(pattern, name):
+                return False
+        
+        # Reject single-word common words that aren't proper terms
+        single_word_rejects = [
+            'the', 'and', 'or', 'but', 'for', 'with', 'from', 'to', 'of', 'in', 'on', 'at',
+            'is', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had',
+            'shall', 'will', 'must', 'may', 'can', 'should', 'would', 'could',
+            'this', 'that', 'these', 'those', 'a', 'an',
+        ]
+        
+        if len(name.split()) == 1 and name.lower() in single_word_rejects:
+            return False
+        
+        # Check if name has reasonable word structure
+        words = name.split()
+        if len(words) > 0:
+            # At least one word should be 3+ characters
+            if not any(len(word) >= 3 for word in words):
+                return False
+        
+        return True
+    
     def _extract_with_regex(
         self,
         pattern: ExtractionPattern,
@@ -373,7 +441,7 @@ class TemplateExtractor:
         clause_id: Optional[str],
         page_number: Optional[int]
     ) -> List[Dict[str, Any]]:
-        """Extract nodes using regex pattern"""
+        """Extract nodes using regex pattern with validation"""
         if not pattern.pattern:
             return []
         
@@ -406,11 +474,20 @@ class TemplateExtractor:
                 else:
                     node_data[prop_key] = prop_value
             
-            # Generate unique ID based on node type and key property
+            # Get the key property (name) for validation
             key_prop = node_data.get("name") or node_data.get("extract_name") or node_data.get("description")
+            
+            # Validate node name - reject garbled text
             if key_prop:
+                if not self._is_valid_node_name(key_prop):
+                    logger.debug(f"Rejected garbled node name: '{key_prop}' (pattern: {pattern.pattern_id})")
+                    continue
+                
                 node_data["id"] = f"{pattern.node_type}_{hash(key_prop) % 1000000}"
                 nodes.append(node_data)
+            else:
+                # If no key property, still add but log warning
+                logger.warning(f"Extracted node without name property (pattern: {pattern.pattern_id})")
         
         return nodes
     

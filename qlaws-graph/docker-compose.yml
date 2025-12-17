@@ -11,7 +11,7 @@ services:
       - NEO4J_AUTH=neo4j/legaltech123  # Set password
       - NEO4J_apoc_export_file_enabled=true
       - NEO4J_apoc_import_file_enabled=true
-      - NEO4J_PLUGINS=["apoc"] # APOC library is useful for legal data transformation
+      - NEO4J_PLUGINS=apoc # APOC library is useful for legal data transformation
     volumes:
       - ./data:/data
       - ./logs:/logs

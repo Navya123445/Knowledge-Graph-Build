@@ -54,11 +54,16 @@ class OntologyService:
         logger.info(f"Getting Deal Facts for matter: {matter_id} (tenant: {tenant_id})")
         
         try:
-            # OPTIMIZATION: Use direct property query (much faster than multiple OPTIONAL MATCH)
-            # DecisionAtom nodes have matter_id property, so we can query directly
+            # FIXED: Query with optional tenant_id matching - tenant_id might be None or not set on nodes
+            # Try with tenant_id first if provided, then fallback to matter_id only
+            decision_atoms = []
+            seen_atom_ids = set()
+            
+            # First attempt: Query with tenant_id if provided
             if tenant_id:
                 query = """
-                MATCH (a:DecisionAtom {matter_id: $matter_id, tenant_id: $tenant_id})
+                MATCH (a:DecisionAtom {matter_id: $matter_id})
+                WHERE a.tenant_id = $tenant_id OR a.tenant_id IS NULL
                 RETURN a
                 ORDER BY a.name, a.created_at
                 """
@@ -73,8 +78,6 @@ class OntologyService:
             
             results = self.neo4j.query(query, params)
             
-            decision_atoms = []
-            seen_atom_ids = set()
             for record in results:
                 atom_data = record.get("a", {})
                 if atom_data:
@@ -86,24 +89,15 @@ class OntologyService:
                             decision_atoms.append(decision_atom)
                             seen_atom_ids.add(atom_id)
             
-            # OPTIMIZATION: Use simpler direct property query (faster than multiple OPTIONAL MATCH)
-            # Since DecisionAtom nodes have matter_id property, we can query directly
-            if len(decision_atoms) == 0 or len(decision_atoms) < len(results) * 0.5:  # If we found less than 50% of expected
-                logger.debug(f"Found {len(decision_atoms)} Decision Atoms via relationships, trying direct property match...")
-                if tenant_id:
-                    fallback_query = """
-                    MATCH (a:DecisionAtom {matter_id: $matter_id, tenant_id: $tenant_id})
-                    RETURN a
-                    ORDER BY a.name, a.created_at
-                    """
-                    fallback_params = {"matter_id": matter_id, "tenant_id": tenant_id}
-                else:
-                    fallback_query = """
-                    MATCH (a:DecisionAtom {matter_id: $matter_id})
-                    RETURN a
-                    ORDER BY a.name, a.created_at
-                    """
-                    fallback_params = {"matter_id": matter_id}
+            # Fallback: If no results and tenant_id was provided, try without tenant_id filter
+            if len(decision_atoms) == 0 and tenant_id:
+                logger.debug(f"No Decision Atoms found with tenant_id={tenant_id}, trying without tenant filter...")
+                fallback_query = """
+                MATCH (a:DecisionAtom {matter_id: $matter_id})
+                RETURN a
+                ORDER BY a.name, a.created_at
+                """
+                fallback_params = {"matter_id": matter_id}
                 
                 fallback_results = self.neo4j.query(fallback_query, fallback_params)
                 for record in fallback_results:
@@ -115,7 +109,7 @@ class OntologyService:
                             if decision_atom:
                                 decision_atoms.append(decision_atom)
                                 seen_atom_ids.add(atom_id)
-                                logger.debug(f"Found missing DecisionAtom via fallback query: {atom_id} ({atom_data.get('name')})")
+                                logger.debug(f"Found DecisionAtom via fallback query: {atom_id} ({atom_data.get('name')})")
             
             logger.info(f"Found {len(decision_atoms)} Decision Atoms for matter {matter_id}")
             return decision_atoms
@@ -245,9 +239,15 @@ class OntologyService:
         
         # Generate query embedding
         if not query_text:
-            # Build query text from Decision Atoms
-            query_parts = [f"{term.get('name', '')}: {term.get('value', '')}" for term in source_terms]
+            # Build query text from Decision Atoms (limit to prevent token overflow)
+            query_parts = [f"{term.get('name', '')}: {term.get('value', '')}" for term in source_terms[:30]]  # Limit to 30 terms
             query_text = " ".join(query_parts)
+        
+        # FIX: Truncate query_text to prevent token limit errors (24,000 chars ≈ 6000 tokens, safe margin)
+        MAX_QUERY_CHARS = 24000
+        if len(query_text) > MAX_QUERY_CHARS:
+            logger.warning(f"Query text too long ({len(query_text)} chars), truncating to {MAX_QUERY_CHARS} chars for embedding")
+            query_text = query_text[:MAX_QUERY_CHARS]
         
         try:
             query_embedding = embedding_service.generate_embedding(query_text)

@@ -451,12 +451,17 @@ class NodePromotionService:
             created_count += 1
             logger.info(f"✅ Promoted '{name}' to Party node (guarantor)")
         
-        # Try to find Buyer's Guarantor
+        # ENHANCED: Try to find Buyer's Guarantor (more flexible matching)
         buyer_guarantor_query = """
         MATCH (n)
         WHERE n.document_id = $document_id
           AND (n:DefinedTerm OR n:LegalEntity OR n:Party)
-          AND toLower(n.name) =~ '.*buyer.*guarantor.*'
+          AND (
+            toLower(n.name) =~ '.*buyer.*guarantor.*' OR
+            toLower(n.name) =~ '.*buyers.*guarantor.*' OR
+            toLower(n.name) =~ '.*buyer.*s.*guarantor.*' OR
+            toLower(n.name) =~ '.*guarantor.*buyer.*'
+          )
         RETURN n.name as name, n.definition as definition, labels(n) as labels
         LIMIT 1
         """
@@ -543,21 +548,23 @@ class NodePromotionService:
         from datetime import datetime
         
         for term_name, pattern in self.critical_economic_terms:
-            # Check if already exists
+            # FIXED: Use exact case-insensitive matching instead of regex (Issue 2)
+            # This prevents duplicates like "Purchase Price" vs "purchase Price"
+            normalized_term_name = term_name.lower().strip()
             check_query = """
             MATCH (et:EconomicTerm)
             WHERE et.document_id = $document_id
-              AND toLower(et.name) =~ $pattern
+              AND toLower(replace(replace(et.name, '\\n', ' '), '\\r', ' ')) = $normalized_name
             RETURN COUNT(et) as count
             """
             
             result = self.neo4j.query(check_query, {
                 "document_id": document_id,
-                "pattern": f".*{pattern.strip('\\\\b')}.*"
+                "normalized_name": normalized_term_name
             })
             
             if result and result[0]['count'] > 0:
-                logger.debug(f"Economic term '{term_name}' already exists")
+                logger.debug(f"Economic term '{term_name}' already exists (found via case-insensitive match)")
                 continue
             
             # Check if exists as DefinedTerm
@@ -700,14 +707,22 @@ class NodePromotionService:
                 "pattern": f".*{pattern.strip('\\\\b')}.*"
             })
             
-            # Determine if it's a timing concept or event concept
-            is_timing = term_name in ["Effective Time", "Business Day"]
+            # FIXED: BusinessDay should be DefinedTerm, not TimingConcept (Priority 5)
+            # Only create as TimingConcept if it's NOT already a DefinedTerm
+            # BusinessDay is a DefinedTerm (defined in Clause 1.1), not just a timing concept
+            is_timing = term_name in ["Effective Time"]  # Removed "Business Day" - it's a DefinedTerm
             node_type = NodeType.TIMING_CONCEPT if is_timing else NodeType.EVENT_CONCEPT
             
             if dt_result:
-                # Promote from DefinedTerm
+                # Promote from DefinedTerm - BusinessDay should be here
                 name = dt_result[0]['name']
                 definition = dt_result[0].get('definition', '')
+                
+                # FIXED: If this is BusinessDay, ensure it stays as DefinedTerm
+                if term_name == "BusinessDay" or name.lower() == "businessday" or name.lower() == "business day":
+                    # Don't promote BusinessDay to TimingConcept - keep it as DefinedTerm
+                    logger.debug(f"BusinessDay found as DefinedTerm: {name}, keeping as DefinedTerm")
+                    return  # Skip promotion, keep as DefinedTerm
                 
                 props = {
                     "id": str(uuid.uuid4()),
@@ -819,14 +834,26 @@ class NodePromotionService:
             term_name = term_info["name"]
             name_lower = term_name.lower()
             
-            # Check if already exists as DefinedTerm
+            # FIXED: Check if already exists as DefinedTerm (Priority 2)
+            # Exact match first, then exclude substring matches to prevent "Business" matching "BusinessDay"
+            # FIXED: Use size() instead of length() for strings in Neo4j
+            # ENHANCED: Stricter deduplication - only allow CONTAINS if length difference is minimal AND
+            # the shorter term is at least 80% of the longer term's length (prevents "Business" matching "BusinessDay")
             check_query = """
             MATCH (dt:DefinedTerm)
             WHERE dt.document_id = $document_id
               AND (
                 toLower(dt.name) = $name_lower
-                OR toLower(dt.name) CONTAINS $name_lower
-                OR $name_lower CONTAINS toLower(dt.name)
+                OR (
+                  toLower(dt.name) CONTAINS $name_lower
+                  AND size(toLower(dt.name)) - size($name_lower) <= 3
+                  AND size($name_lower) >= size(toLower(dt.name)) * 0.8
+                )
+                OR (
+                  $name_lower CONTAINS toLower(dt.name)
+                  AND size($name_lower) - size(toLower(dt.name)) <= 3
+                  AND size(toLower(dt.name)) >= size($name_lower) * 0.8
+                )
               )
             RETURN dt.id as id, dt.name as name
             LIMIT 1
@@ -1075,6 +1102,23 @@ class NodePromotionService:
             
             term_name = term_data.get("name", "")
             props = term_data.get("props", {})
+            
+            # FIXED: Check for duplicate before creating (Issue 2)
+            normalized_term_name = term_name.lower().strip()
+            check_query = """
+            MATCH (et:EconomicTerm)
+            WHERE et.document_id = $document_id
+              AND toLower(replace(replace(et.name, '\\n', ' '), '\\r', ' ')) = $normalized_name
+            RETURN COUNT(et) as count
+            LIMIT 1
+            """
+            result = self.neo4j.query(check_query, {
+                "document_id": document_id,
+                "normalized_name": normalized_term_name
+            })
+            if result and result[0].get('count', 0) > 0:
+                logger.debug(f"EconomicTerm '{term_name}' already exists, skipping creation")
+                return False
             
             economic_props = {
                 "id": str(uuid.uuid4()),

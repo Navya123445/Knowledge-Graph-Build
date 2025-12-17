@@ -119,14 +119,38 @@ class EmbeddingService:
     def _generate_openai_embedding(self, text: str) -> List[float]:
         """Generate embedding using OpenAI"""
         try:
+            # FIX: Truncate text to prevent token limit errors
+            # OpenAI embedding models have token limits (text-embedding-ada-002: 8191 tokens)
+            # Approximate: 1 token ≈ 4 characters, so 8191 tokens ≈ 32,764 chars
+            # Use safe margin: 6000 tokens ≈ 24,000 chars
+            MAX_CHARS = 24000
+            if len(text) > MAX_CHARS:
+                logger.warning(f"Text too long ({len(text)} chars), truncating to {MAX_CHARS} chars for embedding")
+                text = text[:MAX_CHARS]
+            
             response = self.client.embeddings.create(
                 model=self.model,
                 input=text
             )
             return response.data[0].embedding
         except Exception as e:
-            logger.error(f"Error generating OpenAI embedding: {e}")
-            raise
+            # Check if it's a token limit error and try truncating more aggressively
+            if "maximum context length" in str(e) or "token" in str(e).lower():
+                logger.warning(f"Token limit error, retrying with more aggressive truncation: {e}")
+                # More aggressive truncation: 4000 tokens ≈ 16,000 chars
+                text_truncated = text[:16000]
+                try:
+                    response = self.client.embeddings.create(
+                        model=self.model,
+                        input=text_truncated
+                    )
+                    return response.data[0].embedding
+                except Exception as e2:
+                    logger.error(f"Error generating OpenAI embedding even after truncation: {e2}")
+                    raise
+            else:
+                logger.error(f"Error generating OpenAI embedding: {e}")
+                raise
     
     def _generate_openai_embeddings_batch(self, texts: List[str], batch_size: int) -> List[List[float]]:
         """Generate embeddings in batches using OpenAI"""
