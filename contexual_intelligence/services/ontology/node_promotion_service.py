@@ -232,7 +232,7 @@ class NodePromotionService:
         
         # Extract critical SPA economic terms explicitly
         critical_econ_result = self._extract_critical_economic_terms(document_id)
-        summary["promoted_to_economic_term"] += critical_econ_result
+        summary["promoted_to_economic_term"] += (critical_econ_result or 0)  # Handle None return
         
         # Promote to Events
         event_result = self._promote_to_events(document_id)
@@ -240,7 +240,7 @@ class NodePromotionService:
         
         # Extract critical timing/event concepts explicitly
         critical_timing_result = self._extract_critical_timing_events(document_id)
-        summary["promoted_to_event"] += critical_timing_result
+        summary["promoted_to_event"] += (critical_timing_result or 0)  # Handle None return
         
         summary["total_promotions"] = (
             summary["promoted_to_party"] +
@@ -722,7 +722,7 @@ class NodePromotionService:
                 if term_name == "BusinessDay" or name.lower() == "businessday" or name.lower() == "business day":
                     # Don't promote BusinessDay to TimingConcept - keep it as DefinedTerm
                     logger.debug(f"BusinessDay found as DefinedTerm: {name}, keeping as DefinedTerm")
-                    return  # Skip promotion, keep as DefinedTerm
+                    continue  # Skip promotion, keep as DefinedTerm (use continue instead of return)
                 
                 props = {
                     "id": str(uuid.uuid4()),
@@ -865,7 +865,81 @@ class NodePromotionService:
             })
             
             if result:
-                logger.debug(f"DefinedTerm '{term_name}' already exists as: {result[0].get('name')}")
+                existing_node_id = result[0].get('id')
+                existing_name = result[0].get('name')
+                logger.debug(f"DefinedTerm '{term_name}' already exists as: {existing_name}")
+                
+                # Update existing node with missing properties if needed
+                # Find clause ID from definition_source
+                clause_id = None
+                page_number = None
+                definition_source_clause = None
+                
+                clause_match = re.search(r'(\d+\.\d+)', term_info["definition_source"])
+                if clause_match:
+                    clause_number = clause_match.group(1)
+                    clause_query = """
+                    MATCH (c:Clause)
+                    WHERE c.document_id = $document_id
+                      AND (
+                        c.title CONTAINS $clause_number 
+                        OR c.title = $clause_number
+                        OR c.title STARTS WITH $clause_number
+                        OR c.title = ('Clause ' + $clause_number)
+                        OR c.title = ('Section ' + $clause_number)
+                      )
+                    RETURN COALESCE(c.clause_id, c.id) as clause_id, c.start_page as start_page
+                    LIMIT 1
+                    """
+                    clause_result = self.neo4j.query(clause_query, {
+                        "document_id": document_id,
+                        "clause_number": clause_number
+                    })
+                    if clause_result:
+                        clause_id = clause_result[0].get("clause_id")
+                        page_number = clause_result[0].get("start_page")
+                        definition_source_clause = clause_id
+                        logger.debug(f"Found clause for '{term_name}' (update): {clause_id} (page: {page_number})")
+                    else:
+                        # Fallback: try to find any clause with "1.1" or "Definitions" in title
+                        fallback_query = """
+                        MATCH (c:Clause)
+                        WHERE c.document_id = $document_id
+                          AND (
+                            toLower(c.title) CONTAINS 'definition'
+                            OR toLower(c.title) CONTAINS '1.1'
+                          )
+                        RETURN COALESCE(c.clause_id, c.id) as clause_id, c.start_page as start_page, c.title as title
+                        ORDER BY c.start_page
+                        LIMIT 1
+                        """
+                        fallback_result = self.neo4j.query(fallback_query, {"document_id": document_id})
+                        if fallback_result:
+                            clause_id = fallback_result[0].get("clause_id")
+                            page_number = fallback_result[0].get("start_page")
+                            definition_source_clause = clause_id
+                            logger.debug(f"Found fallback clause for '{term_name}' (update): {clause_id} (title: {fallback_result[0].get('title')}, page: {page_number})")
+                
+                # Always update node with definition_source, and clause/page if found
+                # This ensures definition_source is set even if clause lookup fails
+                update_query = """
+                MATCH (n:DefinedTerm {id: $node_id})
+                SET n.definition_source = COALESCE($definition_source, n.definition_source),
+                    n.definition_source_clause = COALESCE($definition_source_clause, n.definition_source_clause),
+                    n.page_number = COALESCE($page_number, n.page_number)
+                RETURN n.id as id
+                """
+                update_result = self.neo4j.query(update_query, {
+                    "node_id": existing_node_id,
+                    "definition_source": term_info["definition_source"],
+                    "definition_source_clause": definition_source_clause,
+                    "page_number": page_number
+                })
+                if update_result:
+                    if definition_source_clause or page_number:
+                        logger.info(f"Updated existing DefinedTerm '{term_name}' with clause_id={definition_source_clause}, page_number={page_number}")
+                    else:
+                        logger.debug(f"Updated existing DefinedTerm '{term_name}' with definition_source only (clause lookup failed)")
                 continue
             
             # Check if exists as TimingConcept (for EffectiveTime) and promote
@@ -884,11 +958,64 @@ class NodePromotionService:
                     name = timing_result[0].get('name', term_name)
                     description = timing_result[0].get('description', term_info["description"])
                     
+                    # Find clause ID from definition_source
+                    clause_id = None
+                    page_number = None
+                    definition_source_clause = None
+                    
+                    clause_match = re.search(r'(\d+\.\d+)', term_info["definition_source"])
+                    if clause_match:
+                        clause_number = clause_match.group(1)
+                        # Try multiple matching strategies
+                        clause_query = """
+                        MATCH (c:Clause)
+                        WHERE c.document_id = $document_id
+                          AND (
+                            c.title CONTAINS $clause_number 
+                            OR c.title = $clause_number
+                            OR c.title STARTS WITH $clause_number
+                            OR c.title = ('Clause ' + $clause_number)
+                            OR c.title = ('Section ' + $clause_number)
+                          )
+                        RETURN COALESCE(c.clause_id, c.id) as clause_id, c.start_page as start_page, c.title as title
+                        LIMIT 1
+                        """
+                        clause_result = self.neo4j.query(clause_query, {
+                            "document_id": document_id,
+                            "clause_number": clause_number
+                        })
+                        if clause_result:
+                            clause_id = clause_result[0].get("clause_id")
+                            page_number = clause_result[0].get("start_page")
+                            definition_source_clause = clause_id
+                            logger.debug(f"Found clause for '{term_name}': {clause_id} (title: {clause_result[0].get('title')}, page: {page_number})")
+                        else:
+                            # Fallback: try to find any clause with "1.1" or "Definitions" in title
+                            fallback_query = """
+                            MATCH (c:Clause)
+                            WHERE c.document_id = $document_id
+                              AND (
+                                toLower(c.title) CONTAINS 'definition'
+                                OR toLower(c.title) CONTAINS '1.1'
+                              )
+                            RETURN COALESCE(c.clause_id, c.id) as clause_id, c.start_page as start_page, c.title as title
+                            ORDER BY c.start_page
+                            LIMIT 1
+                            """
+                            fallback_result = self.neo4j.query(fallback_query, {"document_id": document_id})
+                            if fallback_result:
+                                clause_id = fallback_result[0].get("clause_id")
+                                page_number = fallback_result[0].get("start_page")
+                                definition_source_clause = clause_id
+                                logger.debug(f"Found fallback clause for '{term_name}': {clause_id} (title: {fallback_result[0].get('title')}, page: {page_number})")
+                    
                     defined_props = {
                         "id": str(uuid.uuid4()),
                         "name": term_name,
                         "definition": description,
                         "definition_source": term_info["definition_source"],
+                        "definition_source_clause": definition_source_clause,
+                        "page_number": page_number,
                         "document_id": document_id,
                         "promoted_from": "TimingConcept",
                         "tenant_id": "default",
@@ -903,12 +1030,40 @@ class NodePromotionService:
                     logger.info(f"Created DefinedTerm '{term_name}' (promoted from TimingConcept)")
                     continue
             
+            # Find clause ID from definition_source (e.g., "Clause 1.1")
+            clause_id = None
+            page_number = None
+            definition_source_clause = None
+            
+            # Extract clause number from definition_source (e.g., "Clause 1.1" -> "1.1")
+            clause_match = re.search(r'(\d+\.\d+)', term_info["definition_source"])
+            if clause_match:
+                clause_number = clause_match.group(1)
+                # Find clause by title containing the clause number
+                clause_query = """
+                MATCH (c:Clause)
+                WHERE c.document_id = $document_id
+                  AND (c.title CONTAINS $clause_number OR c.title = $clause_number)
+                RETURN c.clause_id as clause_id, c.start_page as start_page
+                LIMIT 1
+                """
+                clause_result = self.neo4j.query(clause_query, {
+                    "document_id": document_id,
+                    "clause_number": clause_number
+                })
+                if clause_result:
+                    clause_id = clause_result[0].get("clause_id")
+                    page_number = clause_result[0].get("start_page")
+                    definition_source_clause = clause_id
+            
             # Create DefinedTerm from scratch
             defined_props = {
                 "id": str(uuid.uuid4()),
                 "name": term_name,
                 "definition": term_info["description"],
                 "definition_source": term_info["definition_source"],
+                "definition_source_clause": definition_source_clause,
+                "page_number": page_number,
                 "document_id": document_id,
                 "promoted_from": "ground_truth",
                 "tenant_id": "default",

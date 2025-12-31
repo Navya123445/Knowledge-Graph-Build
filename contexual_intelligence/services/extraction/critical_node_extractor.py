@@ -23,12 +23,15 @@ class CriticalNodeExtractor:
     Extracts critical nodes using dynamic patterns from document_type_repository.
     
     No hardcoded patterns - all patterns come from document_type_repository.py
+    Now includes reference ontology filtering to ensure only relevant nodes are created.
     """
     
-    def __init__(self, neo4j_client: Optional[Neo4jClient] = None):
+    def __init__(self, neo4j_client: Optional[Neo4jClient] = None, canonical_extractor=None):
         self.neo4j = neo4j_client or Neo4jClient()
         # Patterns will be loaded dynamically from repository based on document type
         self.critical_patterns = {}
+        # Reference to canonical extractor for filtering
+        self.canonical_extractor = canonical_extractor
     
     def _load_patterns_from_repository(
         self,
@@ -488,6 +491,46 @@ class CriticalNodeExtractor:
                                 "pattern_config": config
                             }
                     
+                    # REFERENCE ONTOLOGY FILTERING: Check if node matches reference ontology
+                    # Only create nodes that are relevant to the document and match reference ontology
+                    canonical_match = None
+                    if self.canonical_extractor:
+                        # STRATEGY 7: Node Type Consolidation - Map to reference ontology types first
+                        original_node_type = node_type
+                        node_type = self.canonical_extractor.map_node_type_to_reference(node_type)
+                        if node_type != original_node_type:
+                            logger.debug(f"Mapped critical node type: {original_node_type.value} -> {node_type.value}")
+                        
+                        # STRATEGY 1: Check if matches reference ontology
+                        canonical_match = self.canonical_extractor.matches_reference_ontology(canonical_name, node_type)
+                        
+                        if not canonical_match:
+                            # Node doesn't match reference ontology - skip creation
+                            logger.info(f"⏭️  Skipping critical node '{canonical_name}' ({node_type.value}) - not in reference ontology")
+                            continue
+                        
+                        # Use canonical name from reference ontology
+                        canonical_name = canonical_match
+                        
+                        # STRATEGY 3: Importance-Based Filtering
+                        importance_level = self.canonical_extractor.get_node_importance(canonical_match, node_type)
+                        if importance_level and importance_level not in ['CRITICAL', 'HIGH']:
+                            logger.info(f"⏭️  Skipping critical node '{canonical_match}' - importance '{importance_level}' is not CRITICAL or HIGH")
+                            continue
+                        
+                        # STRATEGY 4: Pre-Creation Deduplication - Check if already exists
+                        existing_node = self.canonical_extractor.check_node_exists_in_neo4j(
+                            node_name=canonical_match,
+                            node_type=node_type,
+                            document_id=document_id,
+                            matter_id=matter_id,
+                            similarity_threshold=0.85
+                        )
+                        
+                        if existing_node:
+                            logger.info(f"⏭️  Skipping critical node '{canonical_match}' - similar node already exists: '{existing_node.get('name')}'")
+                            continue
+                    
                     node_props = self._create_node_properties(
                         name=canonical_name,  # Use canonical name instead of matched_text
                         node_type=node_type,
@@ -498,12 +541,17 @@ class CriticalNodeExtractor:
                         full_content=full_content
                     )
                     
+                    # Add canonical properties if matched reference ontology
+                    if self.canonical_extractor and canonical_match:
+                        node_props["canonical_name"] = canonical_match
+                        node_props["is_canonical"] = True
+                    
                     node_id = self.neo4j.create_node(node_type, node_props)
                     
                     if node_id:
                         created_nodes.add(node_key)
                         summary[node_type.value] = summary.get(node_type.value, 0) + 1
-                        logger.info(f"✅ Created critical node: {canonical_name_normalized} ({node_type.value}) from pattern '{pattern[:50]}...'")
+                        logger.info(f"✅ Created critical node: {canonical_name} ({node_type.value}) from pattern '{pattern[:50]}...'")
                     else:
                         logger.warning(f"⚠️  Failed to create node for {canonical_name} - Neo4j returned None")
                 except Exception as e:

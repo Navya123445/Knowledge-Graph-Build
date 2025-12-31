@@ -18,6 +18,7 @@ import subprocess
 import json
 import re
 import socket
+import shutil
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, List, Any, Optional
@@ -145,19 +146,44 @@ safe_print(f"Service: {os.environ['OTEL_SERVICE_NAME']}")
 safe_print(f"Timestamp: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
 safe_print("="*80 + "\n")
 
-# Build command using our Python wrapper
-RUN_WITH_OTEL = ROOT_DIR / "run_with_otel.py"
-cmd = [
-    str(VENV_PYTHON),
-    str(RUN_WITH_OTEL),
-    "--traces_exporter", os.environ["OTEL_TRACES_EXPORTER"],
-    "--metrics_exporter", os.environ["OTEL_METRICS_EXPORTER"],
-    "--service_name", os.environ["OTEL_SERVICE_NAME"],
-    "--exporter_otlp_endpoint", os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317"),
-    str(VENV_PYTHON),
-    "test_any_document.py",
-    document_path
-]
+# Set up OpenTelemetry configuration
+try:
+    sys.path.insert(0, str(ROOT_DIR / "contexual_intelligence"))
+    from opentelemetry_config import setup_opentelemetry
+    setup_opentelemetry(
+        service_name=os.environ["OTEL_SERVICE_NAME"],
+        traces_exporter=os.environ["OTEL_TRACES_EXPORTER"],
+        metrics_exporter=os.environ["OTEL_METRICS_EXPORTER"],
+        logs_exporter="none",
+        otlp_endpoint=os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317"),
+        otlp_protocol=os.environ.get("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc"),
+        environment=os.environ.get("OTEL_ENVIRONMENT", "development"),
+        enable_console=False
+    )
+except ImportError:
+    # Fallback: environment variables are already set above
+    pass
+
+# Build command to run test_any_document.py with OpenTelemetry
+# Ensure document_path is absolute and properly formatted
+if not os.path.isabs(document_path):
+    document_path = str(Path(ROOT_DIR) / document_path)
+document_path = os.path.normpath(document_path)
+
+# Verify document exists
+if not os.path.exists(document_path):
+    safe_print(f"[ERROR] Document not found: {document_path}")
+    sys.exit(1)
+
+# Try using opentelemetry-instrument if available, otherwise run directly
+# NOTE: opentelemetry-instrument can have issues with paths containing spaces on Windows
+# So we'll run directly and let the script handle OpenTelemetry setup
+otel_instrument = shutil.which("opentelemetry-instrument")
+
+# For now, run directly - OpenTelemetry is already configured above
+# This avoids issues with opentelemetry-instrument and path handling
+safe_print("[INFO] Running test_any_document.py directly (OpenTelemetry already configured)")
+cmd = [str(VENV_PYTHON), "test_any_document.py", document_path]
 
 # Track timing from log output
 stage_timings = {}
@@ -209,17 +235,33 @@ try:
     # Set encoding to UTF-8 with error handling to prevent UnicodeEncodeError
     # Create environment with UTF-8 encoding for subprocess
     subprocess_env = os.environ.copy()
+    # Pass OpenTelemetry environment variables to subprocess
+    for key in ['OTEL_SERVICE_NAME', 'OTEL_SERVICE_VERSION', 'OTEL_ENVIRONMENT', 
+                'OTEL_TRACES_EXPORTER', 'OTEL_METRICS_EXPORTER', 'OTEL_LOGS_EXPORTER',
+                'OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_PROTOCOL']:
+        if key in os.environ:
+            subprocess_env[key] = os.environ[key]
+    
     subprocess_env['PYTHONIOENCODING'] = 'utf-8'
     subprocess_env['PYTHONUTF8'] = '1'  # Enable UTF-8 mode in Python 3.7+
+    subprocess_env['PYTHONUNBUFFERED'] = '1'  # Unbuffered output
+    # Set console code page to UTF-8 for Windows
+    if sys.platform == 'win32':
+        subprocess_env['PYTHONIOENCODING'] = 'utf-8:replace'
+        subprocess_env['PYTHONLEGACYWINDOWSSTDIO'] = '0'
+    
+    # Use communicate() with timeout to capture all output, including errors
+    safe_print(f"[DEBUG] Running command: {' '.join(cmd)}")
+    safe_print(f"[DEBUG] Document path: {document_path}")
     
     process = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        stderr=subprocess.PIPE,  # Capture stderr separately
         text=True,
         encoding='utf-8',
         errors='replace',  # Replace Unicode errors with replacement characters
-        bufsize=1,
+        bufsize=0,  # Unbuffered
         cwd=str(ROOT_DIR),
         env=subprocess_env
     )
@@ -228,21 +270,42 @@ try:
     capturing_slow_substeps = False
     total_time = None  # Will be set from log file or calculated from stages
     
-    # Process output in real-time
+    # Process output - use communicate to get all output including errors
     output_lines = []  # Store all output for debugging
+    
+    # Wait for process and get all output
+    return_code = None
     try:
-        for line in process.stdout:
+        stdout_data, stderr_data = process.communicate(timeout=3600)  # 1 hour timeout
+        return_code = process.returncode  # Get return code after communicate()
+        
+        # Combine stdout and stderr
+        if stdout_data:
+            output_lines.extend(stdout_data.splitlines(keepends=True))
+        if stderr_data:
+            # Add stderr lines with prefix
+            for line in stderr_data.splitlines(keepends=True):
+                output_lines.append(f"[STDERR] {line}")
+        
+        # Process all collected lines (they're already decoded from communicate())
+        # Create a copy for processing to avoid modifying the list we're iterating
+        processed_lines = []
+        for line in output_lines:
             # Handle encoding issues when reading from subprocess
             if not line:
                 continue
             try:
-                # Ensure line is properly decoded
+                # Ensure line is properly decoded (should already be decoded from communicate())
                 if isinstance(line, bytes):
                     line = line.decode('utf-8', errors='replace')
-                output_lines.append(line)  # Store all output for debugging
+                processed_lines.append(line)  # Keep original for debugging
             except Exception as e:
                 # Skip lines that can't be decoded
+                processed_lines.append(f"[ENCODING ERROR] {e}\n")
                 continue
+        
+        # Now process the lines for display
+        for line in processed_lines:
             
             # Filter out debug noise and internal logging
             try:
@@ -250,8 +313,10 @@ try:
             except:
                 continue
             
-            # Always show errors and tracebacks
-            if "Traceback" in line_stripped or "Error" in line_stripped or "Exception" in line_stripped:
+            # Always show errors and tracebacks (but check case-insensitive)
+            line_lower = line_stripped.lower()
+            if any(keyword in line_lower for keyword in ["traceback", "error", "exception", "failed", "cannot", "can't", "missing", "not found", "import", "unicodeencodeerror"]):
+                # Don't filter these - always show
                 safe_print(line.rstrip())
                 continue
             
@@ -314,28 +379,49 @@ try:
                         otel_error_shown = True
                     continue  # Skip these errors - they don't affect test execution
                 safe_print(f"\n[ERROR] {line_stripped}")
+    except subprocess.TimeoutExpired:
+        safe_print("[ERROR] Process timed out after 1 hour")
+        process.kill()
+        return_code = -1
     except (UnicodeDecodeError, UnicodeEncodeError) as e:
         # Handle encoding errors when reading subprocess output
         safe_print(f"[WARN] Encoding error reading subprocess output: {type(e).__name__}")
         safe_print("[INFO] Continuing with available output...")
+        return_code = process.returncode if process.returncode is not None else -1
     except Exception as e:
         # Log but don't crash on other errors
         safe_print(f"[WARN] Error reading subprocess output: {type(e).__name__}: {str(e)[:100]}")
+        return_code = process.returncode if process.returncode is not None else -1
     
-    # Wait for process to complete
-    return_code = process.wait()
+    # Ensure we have a return code
+    if return_code is None:
+        return_code = process.returncode if process.returncode is not None else -1
     
     if return_code != 0:
         safe_print(f"\n[ERROR] Test failed with exit code: {return_code}")
+        safe_print(f"Command executed: {' '.join(cmd)}")
+        safe_print(f"Working directory: {ROOT_DIR}")
+        
         # Show last 50 lines of output for debugging
         if 'output_lines' in locals() and output_lines:
-            safe_print("\nLast 50 lines of output:")
+            safe_print(f"\nLast 50 lines of output (total {len(output_lines)} lines captured):")
             safe_print("-" * 80)
             for line in output_lines[-50:]:
                 try:
                     safe_print(line.rstrip())
                 except:
                     pass
+        else:
+            safe_print("\n[WARN] No output was captured. This might indicate:")
+            safe_print("   - The process failed to start")
+            safe_print("   - The script file doesn't exist")
+            safe_print("   - There was an import error")
+            # Check if test_any_document.py exists
+            test_script = ROOT_DIR / "test_any_document.py"
+            if not test_script.exists():
+                safe_print(f"   - test_any_document.py not found at: {test_script}")
+            else:
+                safe_print(f"   - test_any_document.py exists at: {test_script}")
         sys.exit(return_code)
     
     # Find log file and parse it for accurate timing data

@@ -68,6 +68,14 @@ except ImportError:
     Image = None
     np = None
 
+# OCR Preprocessing
+try:
+    from services.ingestion.ocr_preprocessor import OCRPreprocessor
+    HAS_OCR_PREPROCESSOR = True
+except ImportError:
+    HAS_OCR_PREPROCESSOR = False
+    OCRPreprocessor = None
+
 logger = logging.getLogger(__name__)
 
 
@@ -112,8 +120,16 @@ class DocumentIngestionService:
         # Initialize EasyOCR reader (lazy loading - only when needed)
         self._easyocr_reader = None
         
+        # Initialize OCR preprocessor
+        if HAS_OCR_PREPROCESSOR:
+            self.ocr_preprocessor = OCRPreprocessor()
+        else:
+            self.ocr_preprocessor = None
+        
         if HAS_EASYOCR:
             logger.info(f"OCR support available (EasyOCR - languages: {OCR_LANGUAGES}, GPU: {OCR_GPU})")
+            if HAS_OCR_PREPROCESSOR:
+                logger.info("OCR preprocessing enabled (deskew, denoise, contrast, binarization)")
         else:
             logger.warning("OCR support not available (easyocr not installed)")
     
@@ -370,31 +386,36 @@ class DocumentIngestionService:
             # Initialize EasyOCR reader
             reader = self._get_easyocr_reader()
             
-            for page_num in range(metadata["pages"]):
-                page = doc[page_num]
+            # Enable parallel processing for large documents
+            if metadata["pages"] > 5:
+                from concurrent.futures import ThreadPoolExecutor, as_completed
+                import threading
                 
-                try:
-                    # Convert page to image
-                    mat = fitz.Matrix(OCR_DPI / 72, OCR_DPI / 72)  # Scale for better OCR quality
-                    pix = page.get_pixmap(matrix=mat)
+                def ocr_single_page(page_data):
+                    page_num, page = page_data
+                    try:
+                        return self._ocr_single_page(page, reader, page_num)
+                    except Exception as e:
+                        logger.warning(f"OCR failed for page {page_num + 1}: {e}")
+                        return None
+                
+                # Process pages in parallel
+                page_results = [None] * metadata["pages"]
+                with ThreadPoolExecutor(max_workers=4) as executor:
+                    futures = {
+                        executor.submit(ocr_single_page, (i, doc[i])): i 
+                        for i in range(metadata["pages"])
+                    }
                     
-                    # Convert to numpy array for EasyOCR
-                    img_data = pix.tobytes("png")
-                    img = Image.open(io.BytesIO(img_data))
-                    img_array = np.array(img)
-                    
-                    # Perform OCR with EasyOCR
-                    results = reader.readtext(img_array)
-                    
-                    # Combine all detected text
-                    text_lines = []
-                    for (bbox, text, confidence) in results:
-                        if confidence > 0.3:  # Filter low-confidence results
-                            text_lines.append(text)
-                    
-                    text = "\n".join(text_lines)
-                    
-                    if text and text.strip():
+                    for future in as_completed(futures):
+                        page_num = futures[future]
+                        result = future.result()
+                        if result:
+                            page_results[page_num] = result
+                
+                # Combine results
+                for page_num, text in enumerate(page_results):
+                    if text:
                         content_parts.append(f"--- Page {page_num + 1} ---\n{text}\n")
                     
                     if progress_tracker:
@@ -405,10 +426,87 @@ class DocumentIngestionService:
                             f"EasyOCR processing page {page_num + 1}/{metadata['pages']}",
                             {"pages_completed": page_num + 1, "total_pages": metadata["pages"]}
                         )
+            else:
+                # Sequential processing for small documents
+                for page_num in range(metadata["pages"]):
+                    page = doc[page_num]
+                    
+                    try:
+                        result = self._ocr_single_page(page, reader, page_num)
+                        if result:
+                            content_parts.append(f"--- Page {page_num + 1} ---\n{result}\n")
                         
-                except Exception as e:
-                    logger.warning(f"OCR failed for page {page_num + 1}: {e}")
-                    metadata["errors"].append(f"Page {page_num + 1}: OCR failed - {str(e)}")
+                        if progress_tracker:
+                            progress = 5.0 + ((page_num + 1) / metadata["pages"]) * 90.0
+                            progress_tracker.update_stage(
+                                "PDF Parsing",
+                                progress,
+                                f"EasyOCR processing page {page_num + 1}/{metadata['pages']}",
+                                {"pages_completed": page_num + 1, "total_pages": metadata["pages"]}
+                            )
+                    except Exception as e:
+                        logger.warning(f"OCR failed for page {page_num + 1}: {e}")
+                        metadata["errors"].append(f"Page {page_num + 1}: OCR failed - {str(e)}")
+            
+            doc.close()
+            
+            content = "\n".join(content_parts)
+            
+            if not content.strip():
+                raise ValueError("No text extracted with OCR")
+            
+            logger.info(f"Successfully extracted text with EasyOCR: {metadata['pages']} pages")
+            return content, metadata
+            
+        except Exception as e:
+            logger.error(f"EasyOCR extraction failed: {e}")
+            raise
+    
+    def _ocr_single_page(
+        self,
+        page,
+        reader,
+        page_num: int
+    ) -> Optional[str]:
+        """
+        Perform OCR on a single page.
+        
+        Args:
+            page: PyMuPDF page object
+            reader: EasyOCR reader instance
+            page_num: Page number (0-indexed)
+            
+        Returns:
+            Extracted text or None if failed
+        """
+        try:
+            # Convert page to image
+            mat = fitz.Matrix(OCR_DPI / 72, OCR_DPI / 72)  # Scale for better OCR quality
+            pix = page.get_pixmap(matrix=mat)
+            
+            # Convert to numpy array for EasyOCR
+            img_data = pix.tobytes("png")
+            img = Image.open(io.BytesIO(img_data))
+            img_array = np.array(img)
+            
+            # Preprocess image for better OCR accuracy
+            if self.ocr_preprocessor:
+                img_array = self.ocr_preprocessor.preprocess_image(
+                    img_array,
+                    enable_deskew=True,
+                    enable_denoise=True,
+                    enable_contrast=True,
+                    enable_binarization=True
+                )
+            
+            # Extract text with adaptive confidence
+            text = self._extract_text_with_adaptive_confidence(img_array, reader, page_num)
+            
+            return text if text and text.strip() else None
+            
+        except Exception as e:
+            logger.warning(f"OCR failed for page {page_num + 1}: {e}")
+            return None
             
             doc.close()
             

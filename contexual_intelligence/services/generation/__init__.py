@@ -1,17 +1,16 @@
 """
-Context Generation Services
+Generation Services
 
-This module generates contextual intelligence:
-- ContextSheet generation (matter summaries)
-- RAG (Retrieval Augmented Generation) queries
-- LLM-powered reasoning and analysis
-- Fact extraction and summarization
-
-Services in this module:
-- context_sheet.py: ContextSheet generator
-- rag_engine.py: RAG query engine
-- llm_service.py: Multi-LLM service (OpenAI, Anthropic, Cohere)
+This module provides generation services:
+- LLM service: Multi-provider LLM service (OpenAI, Anthropic, Cohere)
+- Embedding service: Text embedding generation for vector search
 """
 
-__all__ = []
+from services.generation.llm_service import LLMService
+from services.generation.embedding_service import EmbeddingService
+
+__all__ = [
+    "LLMService",
+    "EmbeddingService"
+]
 

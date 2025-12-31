@@ -258,21 +258,82 @@ Start with {{ and end with }}. Use this exact format: {{"obligations": [...]}}""
             if last_brace >= 0 and last_brace < len(json_str) - 1:
                 json_str = json_str[:last_brace + 1]
             
-            # Fix smart quotes
-            json_str = json_str.replace('"', '"').replace('"', '"')
-            json_str = json_str.replace(''', "'").replace(''', "'")
-            
-            # Fix escaped quotes
-            json_str = json_str.replace('\\"', '"')
+            # Fix smart quotes (but DO NOT touch escaped quotes - JSON parser handles them)
+            # Only replace smart quotes that are NOT escaped
+            # Strategy: Replace smart quotes only when they're not preceded by backslash
+            json_str = re.sub(r'(?<!\\)"', '"', json_str)  # Replace smart double quotes (not escaped)
+            json_str = re.sub(r'(?<!\\)"', '"', json_str)  # Replace smart double quotes (not escaped)
+            json_str = re.sub(r"(?<!\\)'", "'", json_str)  # Replace smart single quotes (not escaped)
+            json_str = re.sub(r"(?<!\\)'", "'", json_str)  # Replace smart single quotes (not escaped)
             
             # Remove trailing commas before } or ]
             json_str = re.sub(r',\s*([}\]])', r'\1', json_str)
             
-            # Try to preserve newlines in strings (they should be \n, not actual newlines)
-            # But for now, we'll replace actual newlines with spaces for parsing
-            # This is a trade-off - we lose multiline strings but gain parseability
-            json_str = re.sub(r'\n\s*', ' ', json_str)  # Replace newlines with spaces
+            # Fix unescaped quotes inside string values (common LLM error)
+            # The issue: "description": "text with "quotes" inside" breaks JSON
+            # Solution: Use a state machine to escape quotes inside string values
+            def fix_unescaped_quotes_in_strings(text):
+                """Escape unescaped quotes that appear inside JSON string values"""
+                result = []
+                i = 0
+                in_string = False
+                escape_next = False
+                string_start = -1
+                
+                while i < len(text):
+                    char = text[i]
+                    
+                    if escape_next:
+                        result.append(char)
+                        escape_next = False
+                        i += 1
+                        continue
+                    
+                    if char == '\\':
+                        result.append(char)
+                        escape_next = True
+                        i += 1
+                        continue
+                    
+                    if char == '"':
+                        if in_string:
+                            # We're inside a string - check if this closes it
+                            # Look ahead for : or , or } or ] (after whitespace)
+                            j = i + 1
+                            while j < len(text) and text[j] in ' \t\n\r':
+                                j += 1
+                            
+                            if j < len(text) and text[j] in ':,\n}]':
+                                # This closes the string
+                                in_string = False
+                                result.append(char)
+                            else:
+                                # This is an unescaped quote inside the string - escape it
+                                result.append('\\"')
+                        else:
+                            # This opens a string
+                            in_string = True
+                            string_start = i
+                            result.append(char)
+                    else:
+                        result.append(char)
+                    
+                    i += 1
+                
+                return ''.join(result)
+            
+            # Apply quote fixing
+            try:
+                json_str = fix_unescaped_quotes_in_strings(json_str)
+            except Exception as e:
+                logger.debug(f"Quote fixing failed, continuing with original: {e}")
+            
+            # Replace newlines with spaces (but preserve \n escape sequences)
+            # First protect \n sequences
+            json_str = json_str.replace('\\n', '__NEWLINE_ESCAPE__')
+            json_str = re.sub(r'\n\s*', ' ', json_str)  # Replace actual newlines with spaces
             json_str = re.sub(r'\r\n', ' ', json_str)  # Replace Windows newlines
+            json_str = json_str.replace('__NEWLINE_ESCAPE__', '\\n')  # Restore \n sequences
             
             # Parse JSON
             data = json.loads(json_str)
@@ -313,8 +374,108 @@ Start with {{ and end with }}. Use this exact format: {{"obligations": [...]}}""
             return obligations
             
         except json.JSONDecodeError as e:
-            logger.warning(f"Failed to parse LLM response as JSON: {e}")
-            logger.debug(f"Response: {response[:500]}")
+            # Enhanced error logging with context
+            error_msg = str(e)
+            error_pos = getattr(e, 'pos', None)
+            error_col = getattr(e, 'colno', None)
+            error_line = getattr(e, 'lineno', None)
+            
+            logger.warning(f"Failed to parse LLM response as JSON: {error_msg}")
+            if error_pos is not None:
+                # Show context around the error
+                start = max(0, error_pos - 50)
+                end = min(len(json_str), error_pos + 50)
+                context = json_str[start:end]
+                logger.warning(f"JSON error at position {error_pos} (line {error_line}, col {error_col}): ...{context}...")
+            logger.debug(f"Full response ({len(response)} chars): {response[:1000]}")
+            logger.debug(f"JSON string attempted ({len(json_str) if 'json_str' in locals() else 0} chars)")
+            
+            # Try to fix common issues and retry once
+            if 'json_str' in locals():
+                try:
+                    # Re-apply quote fixing (the function is defined above in the try block)
+                    # We need to re-escape quotes that might have been missed
+                    fixed_json = json_str
+                    # Apply the same fix_unescaped_quotes_in_strings logic inline
+                    result = []
+                    i = 0
+                    in_string = False
+                    escape_next = False
+                    
+                    while i < len(fixed_json):
+                        char = fixed_json[i]
+                        if escape_next:
+                            result.append(char)
+                            escape_next = False
+                            i += 1
+                            continue
+                        if char == '\\':
+                            result.append(char)
+                            escape_next = True
+                            i += 1
+                            continue
+                        if char == '"':
+                            if in_string:
+                                j = i + 1
+                                while j < len(fixed_json) and fixed_json[j] in ' \t\n\r':
+                                    j += 1
+                                if j < len(fixed_json) and fixed_json[j] in ':,\n}]':
+                                    in_string = False
+                                    result.append(char)
+                                else:
+                                    result.append('\\"')
+                            else:
+                                in_string = True
+                                result.append(char)
+                        else:
+                            result.append(char)
+                        i += 1
+                    
+                    fixed_json = ''.join(result)
+                    # Remove trailing commas
+                    fixed_json = re.sub(r',(\s*[}\]])', r'\1', fixed_json)
+                    fixed_json = re.sub(r',\s*,', ',', fixed_json)
+                    # Protect newlines
+                    fixed_json = fixed_json.replace('\\n', '__NEWLINE_ESCAPE__')
+                    fixed_json = re.sub(r'\n\s*', ' ', fixed_json)
+                    fixed_json = re.sub(r'\r\n', ' ', fixed_json)
+                    fixed_json = fixed_json.replace('__NEWLINE_ESCAPE__', '\\n')
+                    
+                    # Try parsing again
+                    data = json.loads(fixed_json)
+                    obligations_data = data.get("obligations", [])
+                    if obligations_data:
+                        logger.info("Successfully parsed JSON after fixing quotes and commas in retry")
+                        # Process obligations normally (reuse existing processing logic)
+                        obligations = []
+                        for ob_data in obligations_data:
+                            if not ob_data.get("description"):
+                                continue
+                            obligation = {
+                                "id": f"obl_{uuid.uuid4().hex[:12]}",
+                                "obligation_id": f"obl_{uuid.uuid4().hex[:12]}",
+                                "name": ob_data.get("description", "")[:100],
+                                "description": ob_data.get("description", ""),
+                                "party_obligor": ob_data.get("party_obligor", ""),
+                                "party_obligee": ob_data.get("party_obligee"),
+                                "performance_deadline": ob_data.get("performance_deadline"),
+                                "condition": ob_data.get("condition"),
+                                "obligation_type": ob_data.get("obligation_type", "generic"),
+                                "confidence": float(ob_data.get("confidence", 0.8)),
+                                "document_id": document_id,
+                                "matter_id": matter_id,
+                                "clause_id": clause.id,
+                                "tenant_id": "default",
+                                "created_at": datetime.now().isoformat(),
+                                "updated_at": datetime.now().isoformat(),
+                                "evidence_text": clause.content[:500]
+                            }
+                            obligations.append(obligation)
+                        return obligations
+                except Exception as retry_error:
+                    logger.debug(f"Retry parsing also failed: {retry_error}")
+                    pass  # Fall through to return []
+            
             return []
         except Exception as e:
             logger.warning(f"Error parsing obligations: {e}")

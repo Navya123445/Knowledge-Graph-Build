@@ -171,14 +171,47 @@ class OntologyService:
             results = self.neo4j.query(query, {"document_id": document_id})
             
             decision_atoms = []
+            target_business_atoms = []
             for record in results:
                 atom_data = record.get("a", {})
                 if atom_data:
                     decision_atom = self._node_to_decision_atom(atom_data)
                     if decision_atom:
                         decision_atoms.append(decision_atom)
+                        # Log target_company and business_name atoms specifically
+                        if decision_atom.name.lower() in ["target_company", "business_name"]:
+                            target_business_atoms.append(decision_atom)
+            
+            # Fallback: If no results or missing target_company/business_name, try querying by document_id property
+            if len(decision_atoms) == 0 or len(target_business_atoms) == 0:
+                logger.debug(f"Trying fallback query for document {document_id}...")
+                fallback_query = """
+                MATCH (a:DecisionAtom {document_id: $document_id})
+                RETURN a
+                ORDER BY a.name, a.created_at
+                """
+                fallback_results = self.neo4j.query(fallback_query, {"document_id": document_id})
+                seen_atom_ids = {a.atom_id for a in decision_atoms}
+                
+                for record in fallback_results:
+                    atom_data = record.get("a", {})
+                    if atom_data:
+                        atom_id = atom_data.get("atom_id") or atom_data.get("id")
+                        if atom_id and atom_id not in seen_atom_ids:
+                            decision_atom = self._node_to_decision_atom(atom_data)
+                            if decision_atom:
+                                decision_atoms.append(decision_atom)
+                                seen_atom_ids.add(atom_id)
+                                if decision_atom.name.lower() in ["target_company", "business_name"]:
+                                    target_business_atoms.append(decision_atom)
+                                    logger.debug(f"Found DecisionAtom via fallback query: {atom_id} ({decision_atom.name})")
             
             logger.info(f"Found {len(decision_atoms)} Decision Atoms in document {document_id}")
+            if target_business_atoms:
+                for atom in target_business_atoms:
+                    logger.info(f"[DEBUG] Retrieved {atom.name} atom from Neo4j: value='{atom.value}', type={atom.value_type}")
+            else:
+                logger.warning(f"[DEBUG] ✗ No target_company or business_name atoms found in Neo4j for document {document_id}")
             return decision_atoms
             
         except Exception as e:
@@ -854,7 +887,19 @@ class OntologyService:
                 else:
                     value = float(value) if value else None
             elif value_type == "int":
-                value = int(value) if value else None
+                if isinstance(value, str):
+                    # Handle float strings like '30.0' - convert to float first, then int
+                    try:
+                        value = int(float(value))
+                    except (ValueError, TypeError):
+                        value = None
+                elif value is not None:
+                    try:
+                        value = int(value)
+                    except (ValueError, TypeError):
+                        value = None
+                else:
+                    value = None
             elif value_type == "boolean":
                 value = str(value).lower() in ["true", "1", "yes"]
             # else: keep as string

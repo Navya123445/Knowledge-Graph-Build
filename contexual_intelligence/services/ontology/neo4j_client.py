@@ -5,7 +5,7 @@ Handles connection management, CRUD operations, and schema initialization
 for the Neo4j knowledge graph database.
 """
 
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from neo4j import GraphDatabase, Driver, Session
 from config.settings import NEO4J_URI, NEO4J_API_KEY, NEO4J_USER, NEO4J_PASSWORD, NEO4J_DATABASE, NEO4J_MAX_CONNECTION_POOL_SIZE
 from config.ontology_schema import NodeType, EdgeType
@@ -45,6 +45,9 @@ class Neo4jClient:
         self.api_key = api_key or NEO4J_API_KEY
         self.database = database or NEO4J_DATABASE
         self.driver: Optional[Driver] = None
+        self._circuit_breaker_open = False  # Circuit breaker for transaction log errors
+        self._transaction_log_error_count = 0
+        self._max_transaction_errors = 5  # Stop after 5 consecutive errors
         
         if not self.uri:
             logger.warning("NEO4J_URI not set. Neo4j operations will fail until configured.")
@@ -131,6 +134,73 @@ class Neo4jClient:
             logger.error(f"Neo4j connection test failed: {e}")
             return False
     
+    def check_transaction_log_health(self) -> Tuple[bool, Optional[str]]:
+        """
+        Check if Neo4j transaction log is healthy by attempting a simple write.
+        
+        Returns:
+            (is_healthy: bool, error_message: Optional[str])
+        """
+        if self._circuit_breaker_open:
+            return (False, "Circuit breaker is OPEN - Neo4j transaction log is broken. Database needs repair.")
+        
+        try:
+            if not self.driver:
+                if not self.connect():
+                    return (False, "Cannot connect to Neo4j")
+            
+            # Try a simple write operation to test transaction log
+            with self.driver.session(database=self.database) as session:
+                # Create a temporary test node
+                result = session.run(
+                    "CREATE (t:__HealthCheck__ {timestamp: timestamp(), test: true}) RETURN t",
+                    {}
+                )
+                result.consume()  # Consume the result
+                
+                # Clean up test node
+                session.run("MATCH (t:__HealthCheck__) DELETE t", {})
+                
+                # Reset error count on success
+                self._transaction_log_error_count = 0
+                return (True, None)
+                
+        except Exception as e:
+            error_str = str(e)
+            is_transaction_error = "TransactionLogError" in error_str or "Could not append transaction" in error_str
+            
+            if is_transaction_error:
+                self._transaction_log_error_count += 1
+                
+                # Extract transaction IDs from error if available
+                import re
+                tx_match = re.search(r'Transaction #(\d+)', error_str)
+                committed_match = re.search(r'latest committed transaction id when started was (\d+)', error_str)
+                
+                error_msg = "Neo4j transaction log error detected. "
+                if tx_match and committed_match:
+                    tx_id = int(tx_match.group(1))
+                    committed_id = int(committed_match.group(1))
+                    gap = tx_id - committed_id
+                    error_msg += f"Transaction gap: {gap} (trying {tx_id}, last committed {committed_id}). "
+                
+                error_msg += "The database transaction log is stuck or corrupted."
+                
+                if self._transaction_log_error_count >= self._max_transaction_errors:
+                    self._circuit_breaker_open = True
+                    error_msg += "\n\n🔴 CIRCUIT BREAKER OPEN - Stopping all write operations."
+                    error_msg += "\n\nTo fix this issue:"
+                    error_msg += "\n1. Stop Neo4j server"
+                    error_msg += "\n2. Check Neo4j logs for transaction log errors"
+                    error_msg += "\n3. Check disk space (transaction log may be full)"
+                    error_msg += "\n4. Consider resetting the database or restoring from backup"
+                    error_msg += "\n5. Restart Neo4j server"
+                    error_msg += "\n\nAfter fixing, restart the pipeline."
+                
+                return (False, error_msg)
+            else:
+                return (False, f"Neo4j health check failed: {error_str}")
+    
     def create_node(
         self,
         node_type: NodeType,
@@ -148,6 +218,11 @@ class Neo4jClient:
         Returns:
             Node ID if successful, None otherwise
         """
+        # Circuit breaker check
+        if self._circuit_breaker_open:
+            logger.error("🔴 Cannot create node: Circuit breaker is OPEN - Neo4j transaction log is broken")
+            return None
+        
         if not self.driver:
             if not self.connect():
                 logger.error("Cannot create node: Not connected to Neo4j")
@@ -598,6 +673,11 @@ class Neo4jClient:
         Returns:
             Number of nodes successfully created
         """
+        # Circuit breaker check
+        if self._circuit_breaker_open:
+            logger.error("🔴 Cannot batch create nodes: Circuit breaker is OPEN - Neo4j transaction log is broken")
+            return 0
+        
         if not self.driver:
             if not self.connect():
                 logger.error("Cannot batch create nodes: Not connected to Neo4j")
@@ -673,77 +753,146 @@ class Neo4jClient:
             for i in range(0, len(label_nodes), batch_size):
                 batch = label_nodes[i:i + batch_size]
                 
-                try:
-                    with self.driver.session(database=self.database) as session:
-                        # Prepare batch data for UNWIND
-                        batch_data = []
-                        for node_data in batch:
-                            properties = node_data.get("properties", {})
+                # Retry logic for transaction log errors
+                max_retries = 3
+                retry_delay = 1.0  # seconds
+                batch_created = 0
+                
+                for retry in range(max_retries):
+                    try:
+                        with self.driver.session(database=self.database) as session:
+                            # Prepare batch data for UNWIND
+                            batch_data = []
+                            for node_data in batch:
+                                properties = node_data.get("properties", {})
+                                
+                                # Serialize nested dictionaries
+                                serialized_properties = {}
+                                for key, value in properties.items():
+                                    if isinstance(value, dict):
+                                        serialized_properties[key] = json.dumps(value)
+                                    elif isinstance(value, list) and value and isinstance(value[0], dict):
+                                        serialized_properties[key] = json.dumps(value)
+                                    else:
+                                        serialized_properties[key] = value
+                                
+                                batch_data.append(serialized_properties)
                             
-                            # Serialize nested dictionaries
-                            serialized_properties = {}
-                            for key, value in properties.items():
-                                if isinstance(value, dict):
-                                    serialized_properties[key] = json.dumps(value)
-                                elif isinstance(value, list) and value and isinstance(value[0], dict):
-                                    serialized_properties[key] = json.dumps(value)
-                                else:
-                                    serialized_properties[key] = value
+                            if not batch_data:
+                                break
                             
-                            batch_data.append(serialized_properties)
+                            # Use UNWIND for true batch creation (much faster than individual queries)
+                            # Get all property keys from first node (assume all nodes in batch have same properties)
+                            first_node = batch_data[0]
+                            all_props = list(first_node.keys())
+                            
+                            # Build SET clause dynamically - use apoc.map.setProperties for dynamic properties
+                            # Or use a simpler approach: set each property individually
+                            set_clauses = []
+                            for prop in all_props:
+                                if prop != unique_prop:  # Don't set unique prop in SET clause (it's in MERGE)
+                                    set_clauses.append(f"n.{prop} = node.{prop}")
+                            set_clause = ", ".join(set_clauses) if set_clauses else ""
+                            
+                            # Use UNWIND with proper property access
+                            query = f"""
+                            UNWIND $batch AS node
+                            MERGE (n:{label} {{{unique_prop}: node.{unique_prop}}})
+                            """
+                            if set_clause:
+                                query += f"""
+                            ON CREATE SET {set_clause}
+                            ON MATCH SET {set_clause}
+                            """
+                            query += """
+                            RETURN count(n) as created
+                            """
+                            
+                            result = session.run(query, {"batch": batch_data})
+                            record = result.single()
+                            if record:
+                                batch_created = record["created"] or 0
+                                created_count += batch_created
+                                logger.debug(f"Batch created {batch_created} {label} nodes (batch {i//batch_size + 1})")
+                                break  # Success, exit retry loop
                         
-                        if not batch_data:
-                            continue
+                    except Exception as e:
+                        error_str = str(e)
+                        is_transaction_error = "TransactionLogError" in error_str or "Could not append transaction" in error_str
                         
-                        # Use UNWIND for true batch creation (much faster than individual queries)
-                        # Get all property keys from first node (assume all nodes in batch have same properties)
-                        first_node = batch_data[0]
-                        all_props = list(first_node.keys())
-                        
-                        # Build SET clause dynamically - use apoc.map.setProperties for dynamic properties
-                        # Or use a simpler approach: set each property individually
-                        set_clauses = []
-                        for prop in all_props:
-                            if prop != unique_prop:  # Don't set unique prop in SET clause (it's in MERGE)
-                                set_clauses.append(f"n.{prop} = node.{prop}")
-                        set_clause = ", ".join(set_clauses) if set_clauses else ""
-                        
-                        # Use UNWIND with proper property access
-                        query = f"""
-                        UNWIND $batch AS node
-                        MERGE (n:{label} {{{unique_prop}: node.{unique_prop}}})
-                        """
-                        if set_clause:
-                            query += f"""
-                        ON CREATE SET {set_clause}
-                        ON MATCH SET {set_clause}
-                        """
-                        query += """
-                        RETURN count(n) as created
-                        """
-                        
-                        result = session.run(query, {"batch": batch_data})
-                        record = result.single()
-                        if record:
-                            batch_created = record["created"] or 0
-                            created_count += batch_created
-                            logger.debug(f"Batch created {batch_created} {label} nodes (batch {i//batch_size + 1})")
-                        
-                except Exception as e:
-                    logger.error(f"Error in batch node creation for {label}: {e}")
-                    # Fallback to individual creates for this batch
-                    logger.warning(f"Falling back to individual creates for {len(batch)} {label} nodes")
-                    for node_data in batch:
-                        try:
-                            node_type = node_data.get("node_type")
-                            properties = node_data.get("properties", {})
-                            if node_type and properties:
-                                node_id = self.create_node(node_type, properties, label)
-                                if node_id:
-                                    created_count += 1
-                        except Exception as e2:
-                            logger.warning(f"Failed to create node individually: {e2}")
-                    continue
+                        if is_transaction_error:
+                            self._transaction_log_error_count += 1
+                            
+                            # Extract transaction IDs from error if available
+                            import re
+                            tx_match = re.search(r'Transaction #(\d+)', error_str)
+                            committed_match = re.search(r'latest committed transaction id when started was (\d+)', error_str)
+                            
+                            if tx_match and committed_match:
+                                tx_id = int(tx_match.group(1))
+                                committed_id = int(committed_match.group(1))
+                                gap = tx_id - committed_id
+                                logger.error(f"🔴 Transaction log error: Gap of {gap} transactions (trying {tx_id}, last committed {committed_id})")
+                            
+                            if self._transaction_log_error_count >= self._max_transaction_errors:
+                                self._circuit_breaker_open = True
+                                logger.error("=" * 80)
+                                logger.error("🔴 CIRCUIT BREAKER OPENED - Neo4j transaction log is broken")
+                                logger.error("=" * 80)
+                                logger.error("Stopping all write operations to prevent further errors.")
+                                logger.error("\nTo fix this issue:")
+                                logger.error("1. Stop Neo4j server")
+                                logger.error("2. Check Neo4j logs for transaction log errors")
+                                logger.error("3. Check disk space (transaction log may be full)")
+                                logger.error("4. Consider resetting the database or restoring from backup")
+                                logger.error("5. Restart Neo4j server")
+                                logger.error("=" * 80)
+                                return created_count  # Return what we've created so far
+                            
+                            if retry < max_retries - 1:
+                                logger.warning(f"Neo4j transaction log error (attempt {retry + 1}/{max_retries}): {error_str[:200]}")
+                                logger.info(f"Retrying batch creation after {retry_delay}s delay...")
+                                time.sleep(retry_delay)
+                                retry_delay *= 2  # Exponential backoff
+                                continue
+                            else:
+                                # Final retry failed
+                                logger.error(f"Error in batch node creation for {label}: {e}")
+                                logger.error("⚠️ Neo4j transaction log error - database may need attention. Check Neo4j logs and disk space.")
+                                
+                                # Don't fallback - circuit breaker will stop further attempts
+                                if self._circuit_breaker_open:
+                                    return created_count
+                                
+                                # Fallback to individual creates for this batch (only if circuit breaker not open)
+                                logger.warning(f"Falling back to individual creates for {len(batch)} {label} nodes")
+                        else:
+                            # Non-transaction error
+                            logger.error(f"Error in batch node creation for {label}: {e}")
+                            # Fallback to individual creates for this batch
+                            logger.warning(f"Falling back to individual creates for {len(batch)} {label} nodes")
+                            for node_data in batch:
+                                try:
+                                    node_type = node_data.get("node_type")
+                                    properties = node_data.get("properties", {})
+                                    if node_type and properties:
+                                        # Add retry for individual creates too
+                                        for individual_retry in range(2):
+                                            try:
+                                                node_id = self.create_node(node_type, properties, label)
+                                                if node_id:
+                                                    created_count += 1
+                                                    break
+                                            except Exception as e2:
+                                                if "TransactionLogError" in str(e2) and individual_retry < 1:
+                                                    time.sleep(0.5)
+                                                    continue
+                                                else:
+                                                    logger.warning(f"Failed to create node individually: {e2}")
+                                                    break
+                                except Exception as e2:
+                                    logger.warning(f"Failed to create node individually: {e2}")
+                            break  # Exit retry loop
         
         batch_duration = time.time() - batch_start
         logger.info(f"Batch created {created_count} out of {len(nodes)} nodes in {batch_duration:.2f}s (avg: {batch_duration/max(len(nodes), 1)*1000:.1f}ms per node)")

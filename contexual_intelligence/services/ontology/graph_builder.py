@@ -7,7 +7,7 @@ Creates nodes and edges for Matter, Document, Clause, and DecisionAtom.
 
 from __future__ import annotations  # Enable postponed evaluation of annotations (must be before other imports)
 
-from typing import List, Dict, Any, Optional, TYPE_CHECKING
+from typing import List, Dict, Any, Optional, Tuple, TYPE_CHECKING
 from services.ontology.neo4j_client import Neo4jClient
 
 # Lazy imports to avoid circular dependency (only for type hints)
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 # Runtime imports (needed for actual instantiation)
 from services.extraction.decision_atom_extractor import DecisionAtomExtractor
+from services.extraction.enhanced_loi_extractor import EnhancedLOIExtractor
 from services.extraction.template_extractor import TemplateExtractor
 from services.extraction.obligation_extractor import ObligationExtractor
 from services.extraction.legal_concept_extractor import LegalConceptExtractor
@@ -30,6 +31,7 @@ from services.ontology.node_promotion_service import NodePromotionService
 from services.ontology.party_relationship_enhancer import PartyRelationshipEnhancer
 from services.ontology.obligation_set_creator import ObligationSetCreator
 from services.ontology.ontology_obligation_creator import OntologyObligationCreator
+from services.ontology.canonical_node_extractor import CanonicalNodeExtractor
 from services.generation.embedding_service import EmbeddingService
 from config.ontology_schema import (
     NodeType, EdgeType,
@@ -96,6 +98,10 @@ class AutonomousGraphBuilder:
         self.matter_service = matter_service
         self.document_service = document_service
         self.decision_atom_extractor = decision_atom_extractor or DecisionAtomExtractor()
+        self.enhanced_loi_extractor = EnhancedLOIExtractor(
+            llm_service=None,  # Will use default
+            decision_atom_extractor=self.decision_atom_extractor
+        )
         self.clause_segmentation = clause_segmentation or ClauseSegmentationService()
         self.template_extractor = template_extractor or TemplateExtractor()
         self.template_manager = template_manager or OntologyTemplateManager()
@@ -106,9 +112,6 @@ class AutonomousGraphBuilder:
         
         # NEW: Advanced node extractor for missing node types
         self.advanced_node_extractor = AdvancedNodeExtractor(neo4j_client=self.neo4j)
-        
-        # NEW: Critical node extractor for reference ontology matching
-        self.critical_node_extractor = CriticalNodeExtractor(neo4j_client=self.neo4j)
         
         # Hybrid graph builder for enhanced extraction
         self.hybrid_builder = None  # Will be initialized when needed
@@ -125,6 +128,25 @@ class AutonomousGraphBuilder:
         
         # NEW: ObligationSet creator
         self.obligation_set_creator = ObligationSetCreator(neo4j_client=self.neo4j)
+        
+        # NEW: Canonical node extractor for reference-aligned ontology
+        # Try to load reference ontology CSV from project root
+        import os
+        from pathlib import Path
+        project_root = Path(__file__).parent.parent.parent.parent  # Go up 4 levels to project root
+        reference_ontology_csv = project_root / "Zephyr_Ontology_Phase1(Nodes).csv"
+        reference_csv_path = str(reference_ontology_csv) if reference_ontology_csv.exists() else None
+        self.canonical_extractor = CanonicalNodeExtractor(
+            neo4j_client=self.neo4j,
+            reference_ontology_csv=reference_csv_path
+        )
+        
+        # NEW: Critical node extractor for reference ontology matching
+        # Pass canonical_extractor to enable filtering (must be after canonical_extractor is created)
+        self.critical_node_extractor = CriticalNodeExtractor(
+            neo4j_client=self.neo4j,
+            canonical_extractor=self.canonical_extractor
+        )
         
         # Embedding service for vector search
         try:
@@ -143,6 +165,37 @@ class AutonomousGraphBuilder:
         document: Document,
         matter_id: Optional[str] = None
     ) -> Dict[str, Any]:
+        # Initialize filtering statistics at the start of each document build
+        # Use thread-safe dictionary for parallel processing
+        import threading
+        if not hasattr(self, '_filtering_stats_lock'):
+            self._filtering_stats_lock = threading.Lock()
+        with self._filtering_stats_lock:
+            self._filtering_stats = {
+                'total_candidates': 0,
+                'filtered_not_in_reference': 0,
+                'filtered_low_importance': 0,
+                'filtered_duplicate_existing': 0,
+                'passed_filters': 0
+            }
+        
+        # Check Neo4j transaction log health BEFORE starting
+        is_healthy, error_msg = self.neo4j.check_transaction_log_health()
+        if not is_healthy:
+            logger.error("=" * 80)
+            logger.error("🔴 NEO4J TRANSACTION LOG ERROR DETECTED")
+            logger.error("=" * 80)
+            logger.error(error_msg)
+            logger.error("=" * 80)
+            logger.error("Pipeline cannot continue. Please fix Neo4j database before retrying.")
+            return {
+                "error": "Neo4j transaction log error",
+                "error_message": error_msg,
+                "nodes_created": 0,
+                "edges_created": 0,
+                "decision_atoms": 0
+            }
+        
         """
         Main entry point: Build graph from a document autonomously.
         
@@ -162,7 +215,23 @@ class AutonomousGraphBuilder:
             Summary dictionary with counts of created nodes and edges
         """
         logger.info(f"Building graph from document: {document.id}")
-        logger.info(f"Performance settings: FAST_MODE={FAST_MODE}, ENABLE_HYBRID_ENHANCEMENT={ENABLE_HYBRID_ENHANCEMENT}, PARALLEL_EXTRACTION={PARALLEL_EXTRACTION}")
+        
+        # CRITICAL: Check FAST_MODE from environment and log explicitly
+        import os
+        fast_mode_env = os.getenv('FAST_MODE', 'false').lower()
+        fast_mode_actual = fast_mode_env == 'true'
+        
+        logger.info(f"Performance settings: FAST_MODE={fast_mode_actual} (env='{fast_mode_env}'), ENABLE_HYBRID_ENHANCEMENT={ENABLE_HYBRID_ENHANCEMENT}, PARALLEL_EXTRACTION={PARALLEL_EXTRACTION}")
+        
+        # CRITICAL: Log FAST_MODE status explicitly with source
+        if FAST_MODE or fast_mode_actual:
+            logger.warning("⚠️  FAST_MODE is ENABLED - Canonical node extraction will be SKIPPED")
+            logger.warning("⚠️  This means: No duplicate merging, no reference node creation, instance-level nodes only")
+            logger.warning(f"⚠️  FAST_MODE source: env='{fast_mode_env}', config={FAST_MODE}")
+            logger.warning("⚠️  To enable canonical extraction, set FAST_MODE=false in .env or environment")
+        else:
+            logger.info("✅ FAST_MODE is DISABLED - Canonical node extraction will RUN")
+            logger.info("✅ This means: Duplicate merging enabled, reference nodes will be created")
         
         summary = {
             "nodes_created": 0,
@@ -170,8 +239,23 @@ class AutonomousGraphBuilder:
             "matter_id": matter_id,
             "document_id": document.id,
             "clauses_created": 0,
-            "decision_atoms_created": 0
+            "decision_atoms_created": 0,
+            "node_count_by_step": {}  # Track node count at each step
         }
+        
+        # Helper to get current node count
+        def get_node_count():
+            try:
+                query = "MATCH (n) WHERE n.document_id = $document_id RETURN count(n) as count"
+                result = self.neo4j.query(query, {"document_id": document.id})
+                return result[0]["count"] if result else 0
+            except:
+                return 0
+        
+        # Initial node count
+        initial_count = get_node_count()
+        summary["node_count_by_step"]["initial"] = initial_count
+        logger.info(f"📊 STEP 0: Initial node count: {initial_count}")
         
         try:
             # Step 1: Create/update Matter node
@@ -279,6 +363,11 @@ class AutonomousGraphBuilder:
                 self.clause_segmentation.set_document_type(document_type=document_type, document_title=document.title)
             
             logger.info(f"Extracted {len(clauses)} clauses")
+            
+            # Track node count after clause extraction
+            after_clause_extraction = get_node_count()
+            summary["node_count_by_step"]["after_clause_extraction"] = after_clause_extraction
+            logger.info(f"📊 STEP 1: After clause extraction: {after_clause_extraction} nodes (+{after_clause_extraction - initial_count})")
             
             # PRIORITIZE: Sort clauses to process definitions section (Clause 1.1) first
             # This ensures all DefinedTerms are extracted before other clauses reference them
@@ -410,19 +499,49 @@ class AutonomousGraphBuilder:
                     # Extract DefinedTerms from clause and create nodes in Neo4j
                     try:
                         terms = self._extract_terms_from_clause_cached(clause)
+                        logger.debug(f"🔍 Extracted {len(terms) if terms else 0} DefinedTerm candidates from clause {clause.id}")
                         if terms:
                             for term in terms:
                                 term_name = term.get('name', '').strip()
                                 definition = term.get('definition', '').strip()
                                 
                                 if not term_name:
+                                    logger.debug(f"⏭️ Skipped DefinedTerm - empty name from clause {clause.id}")
                                     continue
                                 
-                                # Create DefinedTerm node in Neo4j
+                                # Validate name is not just whitespace or too short
+                                if len(term_name) < 2:
+                                    logger.debug(f"⏭️ Skipped DefinedTerm '{term_name}' - name too short")
+                                    continue
+                                
+                                # Apply filtering before creating DefinedTerm
+                                should_create, canonical_name = self._should_create_ontology_node(
+                                    node_name=term_name,
+                                    node_type=NodeType.DEFINED_TERM,
+                                    document_id=document.id,
+                                    matter_id=matter_id
+                                )
+                                
+                                if not should_create:
+                                    logger.debug(f"⏭️ Skipped DefinedTerm '{term_name}' - filtered by reference ontology")
+                                    continue  # Skip this DefinedTerm
+                                
+                                # Log when node passes filtering (for verification)
+                                if should_create:
+                                    logger.debug(f"✅ DefinedTerm '{term_name}' -> '{canonical_name}' passed filtering")
+                                
+                                # Use canonical name if different
+                                if canonical_name and canonical_name != term_name:
+                                    term_name = canonical_name
+                                
+                                # Prepare DefinedTerm properties (with ID for relationships)
+                                term_id = term.get("id", str(uuid.uuid4()))
                                 term_props = {
+                                    "id": term_id,
                                     "name": term_name,
                                     "definition": definition,
                                     "definition_source_clause": clause.id,
+                                    "page_number": clause.start_page if hasattr(clause, 'start_page') and clause.start_page else None,
                                     "evidence_text": definition[:500] if definition else "",
                                     "document_id": document.id,
                                     "matter_id": matter_id,
@@ -431,48 +550,39 @@ class AutonomousGraphBuilder:
                                     "updated_at": datetime.now().isoformat()
                                 }
                                 
-                                # Create the DefinedTerm node
-                                term_node_id = self.neo4j.create_node(
-                                    NodeType.DEFINED_TERM,
-                                    term_props
-                                )
+                                # Add canonical properties if matched reference ontology
+                                if canonical_name:
+                                    term_props["canonical_name"] = canonical_name
+                                    term_props["is_canonical"] = True
                                 
-                                if term_node_id:
-                                    summary["defined_terms_created"] = summary.get("defined_terms_created", 0) + 1
-                                    summary["nodes_created"] += 1
-                                    
-                                    # Create DEFINED_IN relationship (DefinedTerm -> Clause)
-                                    relationships_to_create.append({
-                                        "source_id": term_name,  # Use name as unique identifier
-                                        "target_id": clause.id,
-                                        "edge_type": EdgeType.DEFINED_IN,
-                                        "source_label": NodeType.DEFINED_TERM,
-                                        "target_label": NodeType.CLAUSE,
-                                        "properties": {}
-                                    })
-                                    
-                                    # Also add to qlaws-graph for backward compatibility
-                                    try:
-                                        self.neo4j.add_term_to_clause(
-                                            clause_id=clause.id,
-                                            term_name=term_name,
-                                            definition=definition
-                                        )
-                                        summary["edges_created"] += 1
-                                    except Exception:
-                                        pass  # Ignore qlaws-graph errors
-                                    
-                                    # Add to extracted nodes collection
-                                    all_extracted_nodes.append({
-                                        "node_type": "DefinedTerm",
-                                        "name": term_name,
-                                        "definition": definition,
-                                        "clause_id": clause.id,
-                                        "id": term_node_id,
-                                        "properties": term_props
-                                    })
-                                    
-                                    logger.debug(f"Created DefinedTerm node: {term_name}")
+                                # OPTIMIZATION: Collect for batch creation instead of creating individually
+                                nodes_to_create.append({
+                                    "node_type": NodeType.DEFINED_TERM,
+                                    "properties": term_props,
+                                    "label": None
+                                })
+                                
+                                summary["defined_terms_created"] = summary.get("defined_terms_created", 0) + 1
+                                
+                                # Add to extracted nodes for tracking
+                                all_extracted_nodes.append({
+                                    "node_type": "DefinedTerm",
+                                    "name": term_name,
+                                    "id": term_id,
+                                    "properties": term_props
+                                })
+                                
+                                # Collect relationship for batch creation (DEFINED_IN: DefinedTerm -> Clause)
+                                relationships_to_create.append({
+                                    "source_id": term_id,
+                                    "target_id": clause.id,
+                                    "edge_type": EdgeType.DEFINED_IN,
+                                    "source_label": NodeType.DEFINED_TERM,
+                                    "target_label": NodeType.CLAUSE,
+                                    "properties": {}
+                                })
+                                
+                                logger.debug(f"✅ Collected DefinedTerm for batch: {term_name[:50]}")
                             if terms:
                                 logger.info(f"Extracted {len(terms)} DefinedTerms from clause {clause.id}: {[t.get('name') for t in terms]}")
                             else:
@@ -493,7 +603,8 @@ class AutonomousGraphBuilder:
                                 nodes=dynamic_nodes,
                                 clause_id=clause.id,
                                 document_id=document.id,
-                                summary=summary
+                                summary=summary,
+                                matter_id=matter_id
                             )
                             
                             # NEW: Add dynamic nodes to extracted nodes collection and create relationships
@@ -560,8 +671,42 @@ class AutonomousGraphBuilder:
                             document_id=document.id,
                             matter_id=matter_id
                         )
+                        logger.debug(f"🔍 Extracted {len(obligations) if obligations else 0} Obligation candidates from clause {clause.id}")
                         
                         for obligation in obligations:
+                            # Apply filtering before adding to batch
+                            obligation_name = obligation.get("name", "").strip()
+                            if not obligation_name:
+                                logger.debug(f"⏭️ Skipped Obligation - empty name from clause {clause.id}")
+                                continue  # Skip obligations without names
+                            
+                            # Validate name is not just whitespace or too short
+                            if len(obligation_name) < 2:
+                                logger.debug(f"⏭️ Skipped Obligation '{obligation_name}' - name too short")
+                                continue
+                            
+                            should_create, canonical_name = self._should_create_ontology_node(
+                                node_name=obligation_name,
+                                node_type=NodeType.OBLIGATION,
+                                document_id=document.id,
+                                matter_id=matter_id,
+                                node_props=obligation
+                            )
+                            
+                            if not should_create:
+                                logger.debug(f"⏭️ Skipped Obligation '{obligation_name}' - filtered by reference ontology")
+                                continue  # Skip this obligation
+                            
+                            # Log when node passes filtering (for verification)
+                            if should_create:
+                                logger.debug(f"✅ Obligation '{obligation_name}' -> '{canonical_name}' passed filtering")
+                            
+                            # Update obligation with canonical name
+                            if canonical_name and canonical_name != obligation_name:
+                                obligation["name"] = canonical_name
+                                obligation["canonical_name"] = canonical_name
+                                obligation["is_canonical"] = True
+                            
                             # OPTIMIZATION: Collect for batch creation
                             nodes_to_create.append({
                                 "node_type": NodeType.OBLIGATION,
@@ -601,8 +746,42 @@ class AutonomousGraphBuilder:
                             document_id=document.id,
                             matter_id=matter_id
                         )
+                        logger.debug(f"🔍 Extracted {len(legal_concepts) if legal_concepts else 0} LegalConcept candidates from clause {clause.id}")
                         
                         for concept in legal_concepts:
+                            # Apply filtering before adding to batch
+                            concept_name = concept.get("name", "").strip()
+                            if not concept_name:
+                                logger.debug(f"⏭️ Skipped LegalConcept - empty name from clause {clause.id}")
+                                continue  # Skip concepts without names
+                            
+                            # Validate name is not just whitespace or too short
+                            if len(concept_name) < 2:
+                                logger.debug(f"⏭️ Skipped LegalConcept '{concept_name}' - name too short")
+                                continue
+                            
+                            should_create, canonical_name = self._should_create_ontology_node(
+                                node_name=concept_name,
+                                node_type=NodeType.LEGAL_CONCEPT,
+                                document_id=document.id,
+                                matter_id=matter_id,
+                                node_props=concept
+                            )
+                            
+                            if not should_create:
+                                logger.debug(f"⏭️ Skipped LegalConcept '{concept_name}' - filtered by reference ontology")
+                                continue  # Skip this legal concept
+                            
+                            # Log when node passes filtering (for verification)
+                            if should_create:
+                                logger.debug(f"✅ LegalConcept '{concept_name}' -> '{canonical_name}' passed filtering")
+                            
+                            # Update concept with canonical name
+                            if canonical_name and canonical_name != concept_name:
+                                concept["name"] = canonical_name
+                                concept["canonical_name"] = canonical_name
+                                concept["is_canonical"] = True
+                            
                             # OPTIMIZATION: Collect for batch creation
                             nodes_to_create.append({
                                 "node_type": NodeType.LEGAL_CONCEPT,
@@ -649,21 +828,49 @@ class AutonomousGraphBuilder:
                     # Add document-wide concepts that weren't found in clause-level extraction
                     seen_concept_names = {c.get("name") for c in all_extracted_nodes if c.get("node_type") == "LegalConcept"}
                     for concept in document_concepts:
-                        concept_name = concept.get("name")
-                        if concept_name and concept_name not in seen_concept_names:
-                            nodes_to_create.append({
-                                "node_type": NodeType.LEGAL_CONCEPT,
-                                "properties": concept,
-                                "label": None
-                            })
-                            all_extracted_nodes.append({
-                                "node_type": "LegalConcept",
-                                "name": concept_name,
-                                "id": concept.get("id"),
-                                "properties": concept
-                            })
-                            summary["legal_concepts_created"] = summary.get("legal_concepts_created", 0) + 1
-                            logger.debug(f"Added document-wide LegalConcept: {concept_name}")
+                        concept_name = concept.get("name", "").strip()
+                        if not concept_name or concept_name in seen_concept_names:
+                            if not concept_name:
+                                logger.debug(f"⏭️ Skipped document-wide LegalConcept - empty name")
+                            continue
+                        
+                        # Validate name is not just whitespace or too short
+                        if len(concept_name) < 2:
+                            logger.debug(f"⏭️ Skipped document-wide LegalConcept '{concept_name}' - name too short")
+                            continue
+                        
+                        # Apply filtering before adding to batch
+                        should_create, canonical_name = self._should_create_ontology_node(
+                            node_name=concept_name,
+                            node_type=NodeType.LEGAL_CONCEPT,
+                            document_id=document.id,
+                            matter_id=matter_id,
+                            node_props=concept
+                        )
+                        
+                        if not should_create:
+                            continue  # Skip this document-wide legal concept
+                        
+                        # Update concept with canonical name
+                        if canonical_name and canonical_name != concept_name:
+                            concept["name"] = canonical_name
+                            concept["canonical_name"] = canonical_name
+                            concept["is_canonical"] = True
+                            concept_name = canonical_name
+                        
+                        nodes_to_create.append({
+                            "node_type": NodeType.LEGAL_CONCEPT,
+                            "properties": concept,
+                            "label": None
+                        })
+                        all_extracted_nodes.append({
+                            "node_type": "LegalConcept",
+                            "name": concept_name,
+                            "id": concept.get("id"),
+                            "properties": concept
+                        })
+                        summary["legal_concepts_created"] = summary.get("legal_concepts_created", 0) + 1
+                        logger.debug(f"Added document-wide LegalConcept: {concept_name}")
                     
                     if document_concepts:
                         logger.info(f"Document-wide extraction found {len(document_concepts)} LegalConcepts")
@@ -671,6 +878,43 @@ class AutonomousGraphBuilder:
                     logger.warning(f"Document-wide LegalConcept extraction failed (continuing): {e}")
             
             # OPTIMIZATION: Batch create all collected nodes and relationships (using dynamic batch size)
+            # CRITICAL: Always log filtering statistics, even if nodes_to_create is empty
+            logger.info("=" * 80)
+            logger.info("📊 PRE-BATCH FILTERING STATISTICS CHECK")
+            logger.info("=" * 80)
+            if not hasattr(self, '_filtering_stats'):
+                logger.error("❌ CRITICAL: _filtering_stats not initialized! Filtering may not be working!")
+                logger.error("❌ Initializing empty stats for debugging...")
+                import threading
+                if not hasattr(self, '_filtering_stats_lock'):
+                    self._filtering_stats_lock = threading.Lock()
+                with self._filtering_stats_lock:
+                    self._filtering_stats = {
+                        'total_candidates': 0,
+                        'filtered_not_in_reference': 0,
+                        'filtered_low_importance': 0,
+                        'filtered_duplicate_existing': 0,
+                        'passed_filters': 0
+                    }
+            
+            stats = self._filtering_stats
+            total_candidates = stats.get('total_candidates', 0)
+            total_filtered = (stats.get('filtered_not_in_reference', 0) + 
+                            stats.get('filtered_low_importance', 0) + 
+                            stats.get('filtered_duplicate_existing', 0))
+            passed = stats.get('passed_filters', 0)
+            logger.info(f"   - Total candidates evaluated: {total_candidates}")
+            logger.info(f"   - Passed filters: {passed}")
+            logger.info(f"   - Filtered (not in reference): {stats.get('filtered_not_in_reference', 0)}")
+            logger.info(f"   - Filtered (low importance): {stats.get('filtered_low_importance', 0)}")
+            logger.info(f"   - Filtered (duplicate existing): {stats.get('filtered_duplicate_existing', 0)}")
+            logger.info(f"   - Total filtered: {total_filtered}")
+            logger.info(f"   - Nodes in batch queue: {len(nodes_to_create)}")
+            if total_candidates == 0:
+                logger.error(f"   ❌ CRITICAL: 0 candidates evaluated but {len(nodes_to_create)} nodes in batch!")
+                logger.error(f"   ❌ This means filtering is NOT being called!")
+            logger.info("=" * 80)
+            
             if nodes_to_create:
                 # Count different node types for logging
                 clause_count = len([n for n in nodes_to_create if n["node_type"] == NodeType.CLAUSE])
@@ -678,15 +922,42 @@ class AutonomousGraphBuilder:
                 obligation_count = len([n for n in nodes_to_create if n["node_type"] == NodeType.OBLIGATION])
                 legal_concept_count = len([n for n in nodes_to_create if n["node_type"] == NodeType.LEGAL_CONCEPT])
                 
-                logger.info(f"Batch creating {len(nodes_to_create)} nodes: "
+                # Count ontology nodes (non-structural)
+                ontology_count = len([n for n in nodes_to_create if n["node_type"] not in [NodeType.CLAUSE, NodeType.DECISION_ATOM, NodeType.DOCUMENT, NodeType.MATTER]])
+                
+                logger.info(f"📊 Batch creating {len(nodes_to_create)} nodes (after filtering): "
                           f"Clauses={clause_count}, DefinedTerms={defined_term_count}, "
-                          f"Obligations={obligation_count}, LegalConcepts={legal_concept_count}")
+                          f"Obligations={obligation_count}, LegalConcepts={legal_concept_count}, "
+                          f"Ontology nodes={ontology_count}")
+                
+                # Verify statistics match batch size
+                ontology_nodes_in_batch = ontology_count
+                if total_candidates == 0 and ontology_nodes_in_batch > 0:
+                    logger.error(f"   ❌ CRITICAL: {ontology_nodes_in_batch} ontology nodes in batch but 0 candidates evaluated!")
+                    logger.error(f"   ❌ This indicates filtering is NOT being applied to most nodes!")
+                    logger.error(f"   ❌ CHECK: Are nodes being created through parallel extraction path?")
+                elif total_candidates > 0:
+                    filter_rate = (total_filtered / total_candidates) * 100 if total_candidates > 0 else 0
+                    pass_rate = (passed / total_candidates) * 100 if total_candidates > 0 else 0
+                    logger.info(f"   - Filter rate: {filter_rate:.1f}%")
+                    logger.info(f"   - Pass rate: {pass_rate:.1f}%")
+                    if passed != ontology_nodes_in_batch:
+                        logger.warning(f"   ⚠️ Mismatch: {passed} passed filters but {ontology_nodes_in_batch} ontology nodes in batch")
+                        logger.warning(f"   ⚠️ Difference: {ontology_nodes_in_batch - passed} nodes may have bypassed filtering")
+                        logger.warning(f"   ⚠️ This may indicate some nodes were created without filtering")
+                    else:
+                        logger.info(f"   ✅ Statistics match: {passed} passed filters = {ontology_nodes_in_batch} ontology nodes in batch")
                 
                 batch_created = self.neo4j.batch_create_nodes(nodes_to_create, batch_size=batch_size)
                 summary["nodes_created"] += batch_created
                 summary["clauses_created"] = clause_count
                 summary["defined_terms_created"] = summary.get("defined_terms_created", 0) + defined_term_count
                 logger.info(f"Batch created {batch_created} nodes")
+                
+                # Track node count after batch creation
+                after_batch_creation = get_node_count()
+                summary["node_count_by_step"]["after_batch_creation"] = after_batch_creation
+                logger.info(f"📊 STEP 2: After batch node creation: {after_batch_creation} nodes (+{after_batch_creation - after_clause_extraction})")
             
             if relationships_to_create:
                 logger.info(f"Batch creating {len(relationships_to_create)} relationships...")
@@ -734,6 +1005,99 @@ class AutonomousGraphBuilder:
                     parallel=PARALLEL_EXTRACTION,  # Use config setting
                     max_workers=EXTRACTION_MAX_WORKERS  # Pass max_workers for parallel processing
                 )
+                
+                # ENHANCED: For LOI documents, extract additional implicit terms and schedule references
+                is_loi = document_type and "loi" in document_type.lower()
+                if is_loi:
+                    logger.info("Detected LOI document - running enhanced extraction for implicit terms and schedule references")
+                    try:
+                        # Extract implicit terms (schedule refs, SPA refs, standard terms, etc.)
+                        implicit_terms = self.enhanced_loi_extractor.extract_implicit_terms(
+                            document_content=document.content,
+                            clauses=clauses,
+                            document_id=document.id,
+                            matter_id=matter_id
+                        )
+                        
+                        # Extract additional Decision Atoms using document_type_repository patterns
+                        additional_atoms = self.enhanced_loi_extractor.extract_additional_decision_atoms(
+                            clauses=clauses,
+                            document_id=document.id,
+                            matter_id=matter_id,
+                            document_type=document_type,
+                            document_title=document_title
+                        )
+                        
+                        # Convert key implicit terms to Decision Atoms (mexico_assets, carve_out, etc.)
+                        implicit_term_atoms = self.enhanced_loi_extractor.convert_implicit_terms_to_atoms(
+                            implicit_terms=implicit_terms,
+                            document_id=document.id,
+                            matter_id=matter_id
+                        )
+                        
+                        # Add additional atoms and implicit term atoms to main list
+                        if additional_atoms:
+                            logger.info(f"Enhanced extraction found {len(additional_atoms)} additional Decision Atoms")
+                            decision_atoms.extend(additional_atoms)
+                        if implicit_term_atoms:
+                            logger.info(f"Converted {len(implicit_term_atoms)} implicit terms to Decision Atoms")
+                            decision_atoms.extend(implicit_term_atoms)
+                        
+                        # Store implicit terms in summary for later use in drafting
+                        summary["implicit_terms"] = implicit_terms
+                        loi_mapping = self.enhanced_loi_extractor.map_to_spa_clauses(
+                            decision_atoms=decision_atoms,
+                            implicit_terms=implicit_terms
+                        )
+                        summary["loi_to_spa_mapping"] = loi_mapping
+                        
+                        # Store implicit terms and mapping in document metadata for later use in drafting
+                        try:
+                            # Get existing metadata and merge
+                            get_metadata_query = """
+                            MATCH (d:Document {document_id: $document_id})
+                            RETURN d.metadata as metadata
+                            LIMIT 1
+                            """
+                            result = self.neo4j.query(get_metadata_query, {"document_id": document.id})
+                            
+                            # Parse existing metadata (could be string or map)
+                            existing_metadata = {}
+                            if result and result[0].get("metadata"):
+                                metadata_val = result[0].get("metadata")
+                                if isinstance(metadata_val, str):
+                                    import json
+                                    try:
+                                        existing_metadata = json.loads(metadata_val)
+                                    except:
+                                        existing_metadata = {}
+                                elif isinstance(metadata_val, dict):
+                                    existing_metadata = metadata_val
+                            
+                            # Merge new data
+                            existing_metadata["implicit_terms"] = implicit_terms
+                            existing_metadata["loi_to_spa_mapping"] = loi_mapping
+                            
+                            # Store as JSON string (Neo4j handles this better)
+                            import json
+                            update_query = """
+                            MATCH (d:Document {document_id: $document_id})
+                            SET d.metadata = $metadata
+                            RETURN d.document_id as id
+                            """
+                            self.neo4j.query(update_query, {
+                                "document_id": document.id,
+                                "metadata": json.dumps(existing_metadata)
+                            })
+                            logger.debug(f"Stored {len(implicit_terms)} implicit terms and LOI-to-SPA mapping in document metadata")
+                        except Exception as e:
+                            logger.warning(f"Could not store implicit terms in document metadata: {e}")
+                        
+                        logger.info(f"Enhanced LOI extraction complete: {len(implicit_terms)} implicit terms, {len(additional_atoms)} additional atoms")
+                    except Exception as e:
+                        logger.warning(f"Enhanced LOI extraction failed (continuing with standard extraction): {e}")
+                        import traceback
+                        traceback.print_exc()
                 
                 # Basic policy compliance checking (placeholder - just log for now)
                 # TODO: Implement full policy engine in Day 8
@@ -830,6 +1194,12 @@ class AutonomousGraphBuilder:
                     batch_created = self.neo4j.batch_create_nodes(decision_atom_nodes_to_create, batch_size=100)
                     summary["nodes_created"] += batch_created
                     logger.info(f"Batch created {batch_created} Decision Atom nodes")
+                    
+                    # Track node count after decision atoms
+                    after_decision_atoms = get_node_count()
+                    summary["node_count_by_step"]["after_decision_atoms"] = after_decision_atoms
+                    prev_count = summary["node_count_by_step"].get("after_batch_creation", after_clause_extraction)
+                    logger.info(f"📊 STEP 2.5: After decision atoms: {after_decision_atoms} nodes (+{after_decision_atoms - prev_count})")
                 
                 # Batch create all relationships (more efficient than individual creates)
                 if relationships_to_create:
@@ -847,6 +1217,80 @@ class AutonomousGraphBuilder:
             logger.info(f"Basic graph building complete: {summary['nodes_created']} nodes, {summary['edges_created']} edges")
             if summary['decision_atoms_created'] == 0:
                 logger.info(f"Note: No Decision Atoms extracted - this is normal. Different documents contain different Decision Atoms.")
+            
+            # Final node count
+            final_count = get_node_count()
+            summary["node_count_by_step"]["final"] = final_count
+            logger.info(f"📊 STEP FINAL: Final node count: {final_count} nodes (total increase: +{final_count - initial_count})")
+            
+            # FINAL FILTERING STATISTICS SUMMARY (ALWAYS log, even if stats don't exist)
+            if not hasattr(self, '_filtering_stats'):
+                logger.error("❌ CRITICAL: _filtering_stats not found at end of pipeline!")
+                logger.error("❌ This means filtering was NEVER called!")
+                self._filtering_stats = {
+                    'total_candidates': 0,
+                    'filtered_not_in_reference': 0,
+                    'filtered_low_importance': 0,
+                    'filtered_duplicate_existing': 0,
+                    'passed_filters': 0
+                }
+            
+            stats = self._filtering_stats
+            total_candidates = stats.get('total_candidates', 0)
+            total_filtered = (stats.get('filtered_not_in_reference', 0) + 
+                            stats.get('filtered_low_importance', 0) + 
+                            stats.get('filtered_duplicate_existing', 0))
+            passed = stats.get('passed_filters', 0)
+            
+            logger.info("")
+            logger.info("=" * 80)
+            logger.info("📊 FINAL FILTERING STATISTICS SUMMARY")
+            logger.info("=" * 80)
+            logger.info(f"   Total candidates evaluated: {total_candidates}")
+            logger.info(f"   ✅ Passed filters: {passed}")
+            logger.info(f"   ⏭️  Filtered (not in reference): {stats.get('filtered_not_in_reference', 0)}")
+            logger.info(f"   ⏭️  Filtered (low importance): {stats.get('filtered_low_importance', 0)}")
+            logger.info(f"   ⏭️  Filtered (duplicate existing): {stats.get('filtered_duplicate_existing', 0)}")
+            logger.info(f"   ⏭️  Total filtered: {total_filtered}")
+            if total_candidates > 0:
+                filter_rate = (total_filtered / total_candidates) * 100
+                pass_rate = (passed / total_candidates) * 100
+                logger.info(f"   📈 Filter rate: {filter_rate:.1f}%")
+                logger.info(f"   📈 Pass rate: {pass_rate:.1f}%")
+                logger.info("")
+                if total_candidates < 100:
+                    logger.warning(f"   ⚠️  WARNING: Only {total_candidates} candidates evaluated!")
+                    logger.warning(f"   ⚠️  Expected hundreds of candidates. Check if extraction is working.")
+                elif filter_rate < 50:
+                    logger.warning(f"   ⚠️  WARNING: Low filter rate ({filter_rate:.1f}%)!")
+                    logger.warning(f"   ⚠️  Most nodes are passing filters. Check if filtering is too lenient.")
+                else:
+                    logger.info(f"   ✅ Filtering is working: {filter_rate:.1f}% of candidates filtered out")
+            else:
+                logger.error(f"   ❌ CRITICAL: No candidates were evaluated!")
+                logger.error(f"   ❌ Filtering is NOT working - nodes are being created without evaluation!")
+            logger.info("=" * 80)
+            logger.info("")
+            
+            # Log step-by-step breakdown
+            logger.info(f"📊 Node Count Breakdown by Step:")
+            prev = initial_count
+            for step, count in summary["node_count_by_step"].items():
+                if step != "initial":
+                    logger.info(f"   {step}: {count} nodes (+{count - prev})")
+                    prev = count
+            
+            # Log final count after canonical merging (if available)
+            if summary.get("final_node_count"):
+                logger.info(f"✅ Graph built successfully")
+                logger.info(f"    - Final nodes: {summary['final_node_count']} (after merging {summary.get('canonical_merges', 0)} duplicates)")
+                logger.info(f"    - Edges created: {summary['edges_created']}")
+                logger.info(f"    - Decision Atoms: {summary.get('decision_atoms_created', 0)}")
+            else:
+                logger.info(f"✅ Graph built successfully")
+                logger.info(f"    - Nodes created: {summary['nodes_created']} (basic: {summary.get('nodes_created', 0)}, hybrid: {summary.get('hybrid_nodes_created', 0)})")
+                logger.info(f"    - Edges created: {summary['edges_created']}")
+                logger.info(f"    - Decision Atoms: {summary.get('decision_atoms_created', 0)}")
             
             # NEW: Stage 4.5 - Node Promotion (promote DefinedTerms to Parties, EconomicTerms, etc.)
             # Skip in fast mode to save time (saves ~20-30s with minimal accuracy impact)
@@ -989,6 +1433,12 @@ class AutonomousGraphBuilder:
                     summary["critical_nodes_extracted"] = sum(critical_summary.values())
                     
                     logger.info(f"Critical node extraction complete: {summary['critical_nodes_extracted']} nodes")
+                    
+                    # Track node count after critical node extraction
+                    after_critical = get_node_count()
+                    summary["node_count_by_step"]["after_critical_nodes"] = after_critical
+                    prev_count = summary["node_count_by_step"].get("after_decision_atoms", summary["node_count_by_step"].get("after_batch_creation", after_clause_extraction))
+                    logger.info(f"📊 STEP 3: After critical node extraction: {after_critical} nodes (+{after_critical - prev_count})")
                 except Exception as e:
                     logger.warning(f"Critical node extraction failed (continuing): {e}")
                     import traceback
@@ -1129,6 +1579,225 @@ class AutonomousGraphBuilder:
                 summary["hybrid_edges_created"] = 0
                 summary["total_nodes"] = summary["nodes_created"]
                 summary["total_edges"] = summary["edges_created"]
+            
+            # NEW: Stage 6 - Canonical Node Extraction (merge duplicates, ensure reference nodes)
+            # This aligns the graph with reference ontology schema
+            if not FAST_MODE:
+                try:
+                    logger.info("Starting canonical node extraction (merging duplicates, ensuring reference nodes)...")
+                    
+                    # Step 1: Merge duplicate nodes into canonical nodes
+                    merge_summary = self.canonical_extractor.merge_duplicate_nodes(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    summary["canonical_merges"] = merge_summary.get("total_merged", 0)
+                    logger.info(f"Merged {summary['canonical_merges']} duplicate nodes into canonical nodes")
+                    
+                    # Step 2: Ensure all reference canonical nodes exist
+                    reference_summary = self.canonical_extractor.ensure_reference_nodes(
+                        document_id=document.id,
+                        document_content=document.content,
+                        matter_id=matter_id
+                    )
+                    summary["canonical_nodes_created"] = reference_summary.get("total_created", 0)
+                    summary["canonical_economic_terms"] = reference_summary.get("created_economic_terms", 0)
+                    summary["canonical_parties"] = reference_summary.get("created_parties", 0)
+                    summary["canonical_obligations"] = reference_summary.get("created_obligations", 0)
+                    summary["canonical_obligation_sets"] = reference_summary.get("created_obligation_sets", 0)
+                    summary["canonical_legal_entities"] = reference_summary.get("created_legal_entities", 0)
+                    
+                    logger.info(f"Canonical node extraction complete: {summary['canonical_nodes_created']} reference nodes ensured " +
+                              f"(EconomicTerms: {summary['canonical_economic_terms']}, " +
+                              f"Parties: {summary['canonical_parties']}, " +
+                              f"Obligations: {summary['canonical_obligations']}, " +
+                              f"ObligationSets: {summary['canonical_obligation_sets']}, " +
+                              f"LegalEntities: {summary['canonical_legal_entities']})")
+                    
+                    # STRATEGY 6: Reference Ontology Validation
+                    validation_summary = self.canonical_extractor.validate_against_reference_ontology(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    summary["reference_validation"] = validation_summary
+                    match_rate = (validation_summary['matching_reference'] / validation_summary['total_extracted'] * 100) if validation_summary['total_extracted'] > 0 else 0
+                    logger.info(f"✅ Reference ontology validation: {validation_summary['matching_reference']}/{validation_summary['total_extracted']} nodes match ({match_rate:.1f}%)")
+                    if validation_summary.get('missing_reference_nodes'):
+                        logger.info(f"   Missing reference nodes: {len(validation_summary['missing_reference_nodes'])}")
+                    if validation_summary.get('extra_nodes'):
+                        logger.info(f"   Extra nodes (not in reference): {len(validation_summary['extra_nodes'])}")
+                    
+                    # Track node count after canonical extraction
+                    after_canonical = get_node_count()
+                    summary["node_count_by_step"]["after_canonical_extraction"] = after_canonical
+                    prev_count = summary["node_count_by_step"].get("after_critical_nodes", summary["node_count_by_step"].get("after_decision_atoms", after_clause_extraction))
+                    logger.info(f"📊 STEP 4: After canonical extraction: {after_canonical} nodes (+{after_canonical - prev_count})")
+                    
+                    # Update total nodes count (canonical nodes are new ontology nodes)
+                    summary["total_nodes"] = summary.get("total_nodes", summary["nodes_created"]) + summary["canonical_nodes_created"]
+                    
+                except Exception as e:
+                    logger.warning(f"Canonical node extraction failed (continuing): {e}")
+                    import traceback
+                    traceback.print_exc()
+                    summary["canonical_merges"] = 0
+                    summary["canonical_nodes_created"] = 0
+            else:
+                logger.info("Skipping canonical node extraction (FAST_MODE enabled)")
+                summary["canonical_merges"] = 0
+                summary["canonical_nodes_created"] = 0
+            
+            # Step 4.7: Create semantic relationships (qualifies, governs, limits, etc.)
+            try:
+                from services.ontology.semantic_relationship_inferencer import SemanticRelationshipInferencer
+                semantic_inferencer = SemanticRelationshipInferencer(neo4j_client=self.neo4j)
+                
+                # Get clauses for semantic inference
+                clauses_for_inference = []
+                for clause in clauses:
+                    clauses_for_inference.append({
+                        "id": clause.id,
+                        "title": clause.title,
+                        "content": clause.content,
+                        "clause_type": clause.clause_type
+                    })
+                
+                logger.info("Inferring semantic relationships (qualifies, governs, limits, etc.)...")
+                semantic_relationships = semantic_inferencer.infer_relationships_for_document(
+                    document_id=document.id,
+                    document_content=document.content,
+                    clauses=clauses_for_inference
+                )
+                
+                # Create semantic relationships in Neo4j
+                semantic_edges_created = 0
+                for rel in semantic_relationships:
+                    try:
+                        source_name = rel.get("source_node_name")
+                        target_name = rel.get("target_node_name")
+                        rel_type_str = rel.get("relationship_type")
+                        confidence = rel.get("confidence", 0.8)
+                        
+                        if not source_name or not target_name or not rel_type_str:
+                            continue
+                        
+                        # Find source and target nodes
+                        source_query = """
+                        MATCH (n)
+                        WHERE n.document_id = $document_id
+                          AND (n.name = $name OR n.canonical_name = $name)
+                        RETURN n.id as id, labels(n)[0] as node_type
+                        LIMIT 1
+                        """
+                        source_result = self.neo4j.query(source_query, {
+                            "document_id": document.id,
+                            "name": source_name
+                        })
+                        target_result = self.neo4j.query(source_query, {
+                            "document_id": document.id,
+                            "name": target_name
+                        })
+                        
+                        if not source_result or not target_result:
+                            continue
+                        
+                        source_id = source_result[0].get("id")
+                        target_id = target_result[0].get("id")
+                        source_type = NodeType(source_result[0].get("node_type"))
+                        target_type = NodeType(target_result[0].get("node_type"))
+                        
+                        # Map relationship type to EdgeType
+                        edge_type_map = {
+                            "QUALIFIES": EdgeType.QUALIFIES,
+                            "QUALIFIED_BY": EdgeType.QUALIFIED_BY,
+                            "LIMITS": EdgeType.LIMITS,
+                            "LIMITED_BY": EdgeType.LIMITED_BY,
+                            "GOVERNED_BY": EdgeType.GOVERNED_BY,
+                            "GOVERNS": EdgeType.GOVERNED_BY,  # Reverse direction
+                            "RESTRICTED_BY": EdgeType.RESTRICTED_BY,
+                            "OBLIGATED_TO": EdgeType.OBLIGATED_TO,
+                            "BACKED_BY": EdgeType.BACKED_BY,
+                            "GUARANTEES": EdgeType.GUARANTEES,
+                            "SURVIVES_UNTIL": EdgeType.SURVIVES_UNTIL,
+                            "TRIGGERED_BY": EdgeType.TRIGGERED_BY,
+                            "SET_BY": EdgeType.SET_BY
+                        }
+                        
+                        edge_type = edge_type_map.get(rel_type_str)
+                        if not edge_type:
+                            continue
+                        
+                        # Create relationship
+                        rel_props = {
+                            "confidence": confidence,
+                            "evidence_text": rel.get("evidence_text", "")[:200],
+                            "inferred": True
+                        }
+                        
+                        success = self.neo4j.create_relationship(
+                            source_id=source_id,
+                            target_id=target_id,
+                            edge_type=edge_type,
+                            source_label=source_type,
+                            target_label=target_type,
+                            properties=rel_props
+                        )
+                        
+                        if success:
+                            semantic_edges_created += 1
+                            
+                    except Exception as e:
+                        logger.debug(f"Error creating semantic relationship: {e}")
+                        continue
+                
+                summary["semantic_edges_created"] = semantic_edges_created
+                logger.info(f"Created {semantic_edges_created} semantic relationships")
+                
+            except Exception as e:
+                logger.warning(f"Semantic relationship inference failed (continuing): {e}")
+                summary["semantic_edges_created"] = 0
+            
+            # Calculate ontology vs structural node counts
+            # Structural nodes: Clauses, DecisionAtoms, Document, Matter
+            # Ontology nodes: Everything else
+            try:
+                ontology_query = """
+                MATCH (n)
+                WHERE n.document_id = $document_id
+                  AND NOT labels(n)[0] IN ['Clause', 'DecisionAtom', 'Document', 'Matter']
+                RETURN count(*) as ontology_count
+                """
+                ontology_result = self.neo4j.query(ontology_query, {"document_id": document.id})
+                summary["ontology_nodes_count"] = ontology_result[0].get("ontology_count", 0) if ontology_result else 0
+                
+                structural_query = """
+                MATCH (n)
+                WHERE n.document_id = $document_id
+                  AND labels(n)[0] IN ['Clause', 'DecisionAtom', 'Document', 'Matter']
+                RETURN count(*) as structural_count
+                """
+                structural_result = self.neo4j.query(structural_query, {"document_id": document.id})
+                summary["structural_nodes_count"] = structural_result[0].get("structural_count", 0) if structural_result else 0
+                
+                # Calculate final node count AFTER canonical merging (if it ran)
+                total_query = """
+                MATCH (n)
+                WHERE n.document_id = $document_id
+                RETURN count(*) as total_count
+                """
+                total_result = self.neo4j.query(total_query, {"document_id": document.id})
+                summary["final_node_count"] = total_result[0].get("total_count", 0) if total_result else summary["nodes_created"]
+                
+                logger.info(f"Node breakdown: {summary['ontology_nodes_count']} ontology nodes, {summary['structural_nodes_count']} structural nodes")
+                if summary.get("canonical_merges", 0) > 0:
+                    logger.info(f"✅ Final node count after canonical merging: {summary['final_node_count']} (merged {summary['canonical_merges']} duplicates)")
+                else:
+                    logger.info(f"Final node count: {summary['final_node_count']}")
+            except Exception as e:
+                logger.warning(f"Error calculating node breakdown: {e}")
+                summary["ontology_nodes_count"] = 0
+                summary["structural_nodes_count"] = 0
+                summary["final_node_count"] = summary.get("nodes_created", 0)
             
             return summary
             
@@ -1750,19 +2419,46 @@ class AutonomousGraphBuilder:
         # Extract Terms (with caching) - Create DefinedTerm nodes
         try:
             terms = self._extract_terms_from_clause_cached(clause)
+            logger.debug(f"🔍 [PARALLEL] Extracted {len(terms) if terms else 0} DefinedTerm candidates from clause {clause.id}")
             if terms:
                 for term in terms:
                     term_name = term.get('name', '').strip()
                     definition = term.get('definition', '').strip()
                     
                     if not term_name:
+                        logger.debug(f"⏭️ Skipped DefinedTerm - empty name in clause {clause.id}")
                         continue
                     
+                    # Validate name is not just whitespace or too short
+                    if len(term_name) < 2:
+                        logger.debug(f"⏭️ Skipped DefinedTerm '{term_name}' (parallel) - name too short")
+                        continue
+                    
+                    # CRITICAL: Apply filtering before creating DefinedTerm
+                    should_create, canonical_name = self._should_create_ontology_node(
+                        node_name=term_name,
+                        node_type=NodeType.DEFINED_TERM,
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    
+                    if not should_create:
+                        logger.debug(f"⏭️ Skipped DefinedTerm '{term_name}' (parallel path) - filtered by reference ontology")
+                        continue  # Skip this DefinedTerm
+                    
+                    # Use canonical name if different
+                    if canonical_name and canonical_name != term_name:
+                        term_name = canonical_name
+                        logger.debug(f"✅ DefinedTerm '{term.get('name')}' -> '{canonical_name}' passed filtering (parallel path)")
+                    
                     # Create DefinedTerm node properties
+                    term_id = term.get("id", str(uuid.uuid4()))
                     term_props = {
+                        "id": term_id,
                         "name": term_name,
                         "definition": definition,
                         "definition_source_clause": clause.id,
+                        "page_number": clause.start_page if hasattr(clause, 'start_page') and clause.start_page else None,
                         "evidence_text": definition[:500] if definition else "",
                         "document_id": document.id,
                         "matter_id": matter_id,
@@ -1770,6 +2466,11 @@ class AutonomousGraphBuilder:
                         "created_at": datetime.now().isoformat(),
                         "updated_at": datetime.now().isoformat()
                     }
+                    
+                    # Add canonical properties if matched reference ontology
+                    if canonical_name:
+                        term_props["canonical_name"] = canonical_name
+                        term_props["is_canonical"] = True
                     
                     # Add to nodes to create
                     result["nodes"].append({
@@ -1829,7 +2530,38 @@ class AutonomousGraphBuilder:
                 document_id=document.id,
                 matter_id=matter_id
             )
+            logger.debug(f"🔍 [PARALLEL] Extracted {len(obligations) if obligations else 0} Obligation candidates from clause {clause.id}")
             for obligation in obligations:
+                obligation_name = obligation.get("name", "").strip()
+                if not obligation_name:
+                    logger.debug(f"⏭️ Skipped Obligation - empty name in clause {clause.id}")
+                    continue
+                
+                # Validate name is not just whitespace or too short
+                if len(obligation_name) < 2:
+                    logger.debug(f"⏭️ Skipped Obligation '{obligation_name}' (parallel) - name too short")
+                    continue
+                
+                # CRITICAL: Apply filtering before creating Obligation
+                should_create, canonical_name = self._should_create_ontology_node(
+                    node_name=obligation_name,
+                    node_type=NodeType.OBLIGATION,
+                    document_id=document.id,
+                    matter_id=matter_id,
+                    node_props=obligation
+                )
+                
+                if not should_create:
+                    logger.debug(f"⏭️ Skipped Obligation '{obligation_name}' (parallel path) - filtered by reference ontology")
+                    continue  # Skip this obligation
+                
+                # Update obligation with canonical name
+                if canonical_name and canonical_name != obligation_name:
+                    obligation["name"] = canonical_name
+                    obligation["canonical_name"] = canonical_name
+                    obligation["is_canonical"] = True
+                    logger.debug(f"✅ Obligation '{obligation_name}' -> '{canonical_name}' passed filtering (parallel path)")
+                
                 result["nodes"].append({
                     "node_type": NodeType.OBLIGATION,
                     "properties": obligation,
@@ -1860,7 +2592,38 @@ class AutonomousGraphBuilder:
                 document_id=document.id,
                 matter_id=matter_id
             )
+            logger.debug(f"🔍 [PARALLEL] Extracted {len(legal_concepts) if legal_concepts else 0} LegalConcept candidates from clause {clause.id}")
             for concept in legal_concepts:
+                concept_name = concept.get("name", "").strip()
+                if not concept_name:
+                    logger.debug(f"⏭️ Skipped LegalConcept - empty name in clause {clause.id}")
+                    continue
+                
+                # Validate name is not just whitespace or too short
+                if len(concept_name) < 2:
+                    logger.debug(f"⏭️ Skipped LegalConcept '{concept_name}' (parallel) - name too short")
+                    continue
+                
+                # CRITICAL: Apply filtering before creating LegalConcept
+                should_create, canonical_name = self._should_create_ontology_node(
+                    node_name=concept_name,
+                    node_type=NodeType.LEGAL_CONCEPT,
+                    document_id=document.id,
+                    matter_id=matter_id,
+                    node_props=concept
+                )
+                
+                if not should_create:
+                    logger.debug(f"⏭️ Skipped LegalConcept '{concept_name}' (parallel path) - filtered by reference ontology")
+                    continue  # Skip this legal concept
+                
+                # Update concept with canonical name
+                if canonical_name and canonical_name != concept_name:
+                    concept["name"] = canonical_name
+                    concept["canonical_name"] = canonical_name
+                    concept["is_canonical"] = True
+                    logger.debug(f"✅ LegalConcept '{concept_name}' -> '{canonical_name}' passed filtering (parallel path)")
+                
                 result["nodes"].append({
                     "node_type": NodeType.LEGAL_CONCEPT,
                     "properties": concept,
@@ -1980,26 +2743,162 @@ class AutonomousGraphBuilder:
         
         return result
     
+    def _should_create_ontology_node(
+        self,
+        node_name: str,
+        node_type: NodeType,
+        document_id: str,
+        matter_id: Optional[str] = None,
+        node_props: Optional[Dict[str, Any]] = None
+    ) -> Tuple[bool, Optional[str]]:
+        """
+        Apply all filtering strategies to determine if an ontology node should be created.
+        
+        Returns:
+            (should_create: bool, canonical_name: Optional[str])
+        """
+        # Initialize filtering stats if not exists (thread-safe)
+        if not hasattr(self, '_filtering_stats'):
+            import threading
+            if not hasattr(self, '_filtering_stats_lock'):
+                self._filtering_stats_lock = threading.Lock()
+            with self._filtering_stats_lock:
+                if not hasattr(self, '_filtering_stats'):
+                    self._filtering_stats = {
+                        'total_candidates': 0,
+                        'filtered_not_in_reference': 0,
+                        'filtered_low_importance': 0,
+                        'filtered_duplicate_existing': 0,
+                        'passed_filters': 0
+                    }
+        
+        # Structural nodes (Clause, DecisionAtom, Document, Matter) are always created
+        structural_node_types = [NodeType.CLAUSE, NodeType.DECISION_ATOM, NodeType.DOCUMENT, NodeType.MATTER]
+        if node_type in structural_node_types:
+            return (True, node_name)
+        
+        original_name = node_name.strip()
+        if not original_name:
+            return (False, None)
+        
+        # Thread-safe increment
+        if hasattr(self, '_filtering_stats_lock'):
+            with self._filtering_stats_lock:
+                self._filtering_stats['total_candidates'] += 1
+        else:
+            self._filtering_stats['total_candidates'] += 1
+        logger.debug(f"🔍 Evaluating candidate: '{original_name}' ({node_type.value})")
+        
+        # STRATEGY 7: Node Type Consolidation - Map to reference ontology types
+        original_node_type = node_type
+        node_type = self.canonical_extractor.map_node_type_to_reference(node_type)
+        
+        # STRATEGY 1: Reference Ontology Matching (STRICT)
+        canonical_match = self.canonical_extractor.matches_reference_ontology(original_name, node_type)
+        
+        # CRITICAL: Ensure stats exist before updating
+        if not hasattr(self, '_filtering_stats'):
+            import threading
+            if not hasattr(self, '_filtering_stats_lock'):
+                self._filtering_stats_lock = threading.Lock()
+            with self._filtering_stats_lock:
+                if not hasattr(self, '_filtering_stats'):
+                    self._filtering_stats = {
+                        'total_candidates': 0,
+                        'filtered_not_in_reference': 0,
+                        'filtered_low_importance': 0,
+                        'filtered_duplicate_existing': 0,
+                        'passed_filters': 0
+                    }
+        
+        # Increment total candidates (thread-safe)
+        stats_lock = getattr(self, '_filtering_stats_lock', None)
+        if stats_lock:
+            with stats_lock:
+                self._filtering_stats['total_candidates'] += 1
+        else:
+            self._filtering_stats['total_candidates'] += 1
+        
+        if not canonical_match:
+            # Node doesn't match reference ontology - skip creation
+            if stats_lock:
+                with stats_lock:
+                    self._filtering_stats['filtered_not_in_reference'] += 1
+            else:
+                self._filtering_stats['filtered_not_in_reference'] += 1
+            logger.info(f"⏭️ Filtered node '{original_name}' ({node_type.value}) - not in reference ontology")
+            return (False, None)
+        
+        # STRATEGY 3: Importance-Based Filtering
+        importance = self.canonical_extractor.get_node_importance(canonical_match, node_type)
+        if importance and importance not in ['CRITICAL', 'HIGH']:
+            if stats_lock:
+                with stats_lock:
+                    self._filtering_stats['filtered_low_importance'] += 1
+            else:
+                self._filtering_stats['filtered_low_importance'] += 1
+            logger.info(f"⏭️ Filtered node '{canonical_match}' - importance '{importance}' is not CRITICAL or HIGH")
+            return (False, None)
+        
+        # STRATEGY 4: Aggressive Pre-Creation Deduplication - Check Neo4j before creating
+        existing_node = self.canonical_extractor.check_node_exists_in_neo4j(
+            node_name=canonical_match,
+            node_type=node_type,
+            document_id=document_id,
+            matter_id=matter_id,
+            similarity_threshold=0.85
+        )
+        
+        if existing_node:
+            if stats_lock:
+                with stats_lock:
+                    self._filtering_stats['filtered_duplicate_existing'] += 1
+            else:
+                self._filtering_stats['filtered_duplicate_existing'] += 1
+            logger.info(f"⏭️ Filtered node '{canonical_match}' - similar node already exists: '{existing_node.get('name')}'")
+            return (False, None)
+        
+        # Node passed all filters - should be created
+        if stats_lock:
+            with stats_lock:
+                self._filtering_stats['passed_filters'] += 1
+        else:
+            self._filtering_stats['passed_filters'] += 1
+        logger.debug(f"✅ Node '{original_name}' -> '{canonical_match}' passed all filters (importance: {importance or 'N/A'})")
+        return (True, canonical_match)
+    
     def _create_dynamic_nodes(
         self,
         nodes: List[Dict[str, Any]],
         clause_id: str,
         document_id: str,
-        summary: Dict[str, Any]
+        summary: Dict[str, Any],
+        matter_id: Optional[str] = None
     ) -> int:
         """
-        Create dynamic nodes in Neo4j graph.
-        
-        Args:
-            nodes: List of extracted node dictionaries
-            clause_id: Clause ID for relationship creation
-            document_id: Document ID for context
-            summary: Summary dictionary to update
+        Create dynamic nodes from extracted data with comprehensive filtering and logging.
         
         Returns:
-            Number of nodes created
+            Number of nodes actually created
         """
+        # Track node creation statistics
+        stats = {
+            "total_candidates": len(nodes),
+            "skipped_no_name": 0,
+            "skipped_not_in_reference": 0,
+            "skipped_low_importance": 0,
+            "skipped_duplicate_existing": 0,
+            "skipped_duplicate_batch": 0,
+            "created": 0,
+            "by_type": {}
+        }
+        
+        logger.info(f"📊 _create_dynamic_nodes: Processing {len(nodes)} candidate nodes for clause {clause_id}")
+        
         created_count = 0
+        
+        # DEDUPLICATION: Track nodes by type+name to prevent duplicates in this batch
+        seen_nodes = {}  # key: (node_type, normalized_name) -> node_data
         
         for node_data in nodes:
             try:
@@ -2035,29 +2934,123 @@ class AutonomousGraphBuilder:
                 
                 # Add evidence text if available
                 if "evidence_text" in node_data:
+                    from services.ontology.ontology_metadata_service import format_evidence_text, classify_ontology_layer
                     node_props["evidence_text"] = node_data["evidence_text"]
-                    # Store first/last words for edge properties
-                    evidence = node_data["evidence_text"]
-                    if len(evidence) > 10:
-                        node_props["evidence_text_first_10_words"] = " ".join(evidence.split()[:10])
-                        node_props["evidence_text_last_5_words"] = " ".join(evidence.split()[-5:])
+                    # Store first/last words in proper format
+                    evidence_first_10, evidence_last_5 = format_evidence_text(node_data["evidence_text"])
+                    node_props["evidence_text_first_10_words"] = evidence_first_10
+                    node_props["evidence_text_last_5_words"] = evidence_last_5
                 
                 # Add page number if available
                 if "page_number" in node_data:
                     node_props["page_number"] = node_data["page_number"]
+                
+                # Add ontology layer classification
+                from services.ontology.ontology_metadata_service import classify_ontology_layer
+                node_props["ontology_layer"] = classify_ontology_layer(node_type)
+                
+                # Add phase tracking
+                node_props["added_in_phase"] = node_data.get("added_in_phase", "Phase 1")
+                
+                # VALIDATION: Ensure node has a name before creation
+                if not node_props.get("name"):
+                    # Try to generate a name from available properties
+                    name_candidates = [
+                        node_data.get("extract_name"),
+                        node_data.get("name"),
+                        node_data.get("description"),
+                        node_data.get("party_obligor"),
+                        f"{node_type.value}_{node_data.get('pattern_id', 'unknown')}"
+                    ]
+                    generated_name = next((n for n in name_candidates if n and str(n).strip()), None)
+                    
+                    if generated_name:
+                        node_props["name"] = str(generated_name).strip()[:200]  # Limit length
+                        logger.debug(f"Generated name for node: {node_props['name']} (pattern: {node_data.get('pattern_id', 'unknown')})")
+                    else:
+                        stats["skipped_no_name"] += 1
+                        logger.debug(f"⏭️ Skipping node - no name available (pattern: {node_data.get('pattern_id', 'unknown')}, type: {node_type.value})")
+                        continue
+                
+                # STRATEGY 7: Node Type Consolidation - Map to reference ontology types
+                original_node_type = node_type
+                node_type = self.canonical_extractor.map_node_type_to_reference(node_type)
+                if node_type != original_node_type:
+                    logger.debug(f"Mapped node type: {original_node_type.value} -> {node_type.value}")
+                
+                # CRITICAL: Use centralized filtering logic to ensure stats accumulate properly
+                # Only apply to ontology nodes (not structural nodes like Clause, DecisionAtom, Document, Matter)
+                structural_node_types = [NodeType.CLAUSE, NodeType.DECISION_ATOM, NodeType.DOCUMENT, NodeType.MATTER]
+                if node_type not in structural_node_types:
+                    original_name = node_props.get("name", "").strip()
+                    if not original_name:
+                        stats["skipped_no_name"] += 1
+                        continue
+                    
+                    # Use centralized filtering method to ensure stats accumulate
+                    should_create, canonical_name = self._should_create_ontology_node(
+                        node_name=original_name,
+                        node_type=node_type,
+                        document_id=document_id,
+                        matter_id=matter_id,
+                        node_props=node_props
+                    )
+                    
+                    if not should_create:
+                        # Node was filtered - stats already updated in _should_create_ontology_node
+                        # Update local stats for summary
+                        if not canonical_name:
+                            stats["skipped_not_in_reference"] += 1
+                        logger.debug(f"⏭️ Skipping dynamic node '{original_name}' ({node_type.value}) - filtered")
+                        continue
+                    
+                    # Node passed filtering - use canonical name
+                    if canonical_name and canonical_name != original_name:
+                        node_props["name"] = canonical_name
+                        node_props["canonical_name"] = canonical_name
+                        node_props["is_canonical"] = True
+                        logger.debug(f"✅ Dynamic node '{original_name}' -> '{canonical_name}' passed filtering")
+                
+                # DEDUPLICATION: Check if we've already seen a similar node in this batch
+                node_name = node_props.get("name", "").strip().lower()
+                dedup_key = (node_type.value, node_name)
+                
+                if dedup_key in seen_nodes:
+                    # Duplicate detected - skip creation but log it
+                    stats["skipped_duplicate_batch"] += 1
+                    logger.debug(f"⏭️ Skipping duplicate node in batch: {node_type.value} '{node_props.get('name')}' (already seen)")
+                    continue
+                
+                seen_nodes[dedup_key] = node_data
                 
                 # Create node in Neo4j
                 node_id = self.neo4j.create_node(node_type, node_props)
                 
                 if node_id:
                     created_count += 1
+                    stats["created"] += 1
+                    stats["by_type"][node_type.value] = stats["by_type"].get(node_type.value, 0) + 1
                     summary["nodes_created"] += 1
+                    logger.debug(f"✅ Created node: {node_props.get('name')} ({node_type.value})")
                     
                     # Create relationship from clause to extracted node
                     # Determine appropriate edge type based on node type
                     edge_type = self._get_edge_type_for_node(node_type)
                     
                     if edge_type:
+                        from services.ontology.ontology_metadata_service import format_evidence_text
+                        from services.ontology.edge_property_inferencer import EdgePropertyInferencer
+                        
+                        # Format evidence text
+                        evidence_text = node_data.get("evidence_text", "")
+                        evidence_first_10, evidence_last_5 = format_evidence_text(evidence_text)
+                        
+                        # Infer edge properties
+                        edge_inferencer = EdgePropertyInferencer()
+                        inferred_props = edge_inferencer.infer_all_properties(
+                            edge_type, NodeType.CLAUSE, node_type
+                        )
+                        
                         self.neo4j.create_relationship(
                             source_id=clause_id,
                             target_id=node_props["id"],
@@ -2067,8 +3060,14 @@ class AutonomousGraphBuilder:
                             properties={
                                 "extraction_confidence": node_data.get("confidence", 0.7),
                                 "clause_reference": clause_id,
-                                "evidence_text": node_data.get("evidence_text", "")[:200],
+                                "evidence_text": evidence_text[:200] if evidence_text else "",
+                                "evidence_text_first_10_words": evidence_first_10,
+                                "evidence_text_last_5_words": evidence_last_5,
                                 "page_number": node_data.get("page_number"),
+                                "cardinality": inferred_props.get("cardinality", "1:N"),
+                                "temporal_logic": inferred_props.get("temporal_logic", "Static"),
+                                "causal_dependency": inferred_props.get("causal_dependency", "None"),
+                                "status": "Phase 1",
                             }
                         )
                         summary["edges_created"] += 1
@@ -2078,6 +3077,21 @@ class AutonomousGraphBuilder:
             except Exception as e:
                 logger.warning(f"Error creating dynamic node: {e}")
                 continue
+        
+        # Log comprehensive statistics
+        logger.info(f"📊 _create_dynamic_nodes Summary for clause {clause_id}:")
+        logger.info(f"   Total candidates: {stats['total_candidates']}")
+        logger.info(f"   ✅ Created: {stats['created']}")
+        logger.info(f"   ⏭️ Skipped - no name: {stats['skipped_no_name']}")
+        logger.info(f"   ⏭️ Skipped - not in reference: {stats['skipped_not_in_reference']}")
+        logger.info(f"   ⏭️ Skipped - low importance: {stats['skipped_low_importance']}")
+        logger.info(f"   ⏭️ Skipped - duplicate existing: {stats['skipped_duplicate_existing']}")
+        logger.info(f"   ⏭️ Skipped - duplicate in batch: {stats['skipped_duplicate_batch']}")
+        
+        # CRITICAL: Note that filtering stats are accumulated in _filtering_stats via _should_create_ontology_node
+        # The local stats here are for this method's summary only
+        if stats['by_type']:
+            logger.info(f"   Created by type: {stats['by_type']}")
         
         return created_count
     

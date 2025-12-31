@@ -1,0 +1,123 @@
+## Indemnification
+
+### 1. Indemnification Obligations of the Seller
+
+1.1 The Seller shall indemnify and hold harmless the Buyer and its Affiliates from and against any and all losses, damages, liabilities, costs, expenses (including reasonable attorneys’ fees), settlements, judgments, charges, taxes (except as otherwise set out herein, excluding any gross-up in relation to tax payable on compensation received due to a claim), and fines (collectively, “Losses”) arising out of or resulting from:
+
+   (a) any breach of any representation, warranty, covenant, or agreement made by the Seller in this Agreement or any other Transaction Document;
+
+   (b) any liability or obligation of the Seller or its Affiliates arising prior to or at the Closing Date, including but not limited to Included Liabilities;
+
+   (c) any claim related to employment matters concerning any employee of the Seller or its Affiliates who is not an Employee or is an Objecting Employee prior to, on, or following the Closing Date;
+
+   (d) any failure by the Seller or any of its Affiliates to comply with Applicable Law in respect of the transfer of any Employee as part of any Carve-Out Transaction;
+
+   (e) any Tax Covenant Claim, subject to the limitations set forth herein.
+
+1.2 The indemnification obligations of the Seller shall be subject to the limitations and thresholds set forth in this Section.
+
+### 2. Scope of Indemnifiable Claims
+
+2.1 The Seller’s indemnity obligations shall apply only to Losses that:
+
+   (a) exceed the Basket Amount of EUR [Basket_Amount] (the “Basket”);
+
+   (b) in the aggregate, exceed the Cap Percentage of 100% of the Purchase Price (EUR 103,650,423.50) (the “Cap”);
+
+   (c) are not excluded by any express carve-outs or limitations set forth in this Agreement, including but not limited to claims related solely to the Carve-Out Transactions;
+
+   (d) are notified to the Seller in accordance with the notice provisions set forth below.
+
+2.2 The Basket shall operate as a deductible basket, whereby the Buyer shall bear Losses up to the Basket Amount, and the Seller shall be liable for Losses exceeding such Basket Amount.
+
+2.3 Notwithstanding the foregoing, the Seller shall have no obligation to indemnify the Buyer pursuant to paragraph 2 of Schedule 13 for the portion of any Losses in respect of a Tax Covenant Claim that are directly attributable to any facts, matters, or circumstances for which the Seller is not liable.
+
+### 3. Adjustment and Determination of Disputed Items
+
+3.1 In the event of any dispute regarding the determination of Disputed Items, the Accounting Expert shall apply the Adjustment Principles as set forth in this Agreement.
+
+3.2 The Accounting Expert may only elect to agree with either the Buyer’s determination of the Disputed Items or the Seller’s determination of the Disputed Items, but not any compromise or alternative determination.
+
+3.3 The Accounting Expert’s decision shall be final and binding on the Parties.
+
+3.4 Any fees, charges, expenses, and costs for the Accounting Expert (including VAT) shall be borne by the Party against whom the Accounting Expert makes their determination.
+
+## Limitations on Indemnification
+
+### 4. Survival Periods
+
+4.1 Except as otherwise provided herein, all claims for indemnification under this Agreement shall survive and may be brought by the Buyer for a period of [General_Survival_Months] months following the Closing Date.
+
+4.2 Claims relating to Fundamental Warranties shall survive for a period of [Fundamental_Survival_Months] months following the Closing Date.
+
+4.3 Notwithstanding the foregoing, any claims arising from fraud or willful misconduct shall survive indefinitely.
+
+### 5. De Minimis Threshold and Knowledge Qualifiers
+
+5.1 The Buyer shall not be entitled to bring any claim for indemnification unless the amount of Loss (or series of related Losses) exceeds 0.1% of the Purchase Price.
+
+5.2 The Seller’s liability shall be reduced by Losses below the Basket Amount unless the aggregate amount of such Losses exceeds two (2) per cent of the Purchase Price, in which case the Seller shall be liable for the entire amount of such Losses.
+
+5.3 The Seller shall only be liable for Losses to the extent that such Losses arise from facts, matters, or circumstances that were not Fairly Disclosed in the Disclosed Information or were not discoverable by an online search of the official online and public registers of the national register of companies (Bolagsverket) and the national tax authority (Skatteverket) as of January 2025.
+
+5.4 The Seller’s liability shall only be reduced if and to the extent that the Buyer’s failure to provide notice or comply with other obligations has actually prejudiced the Seller’s rights under this Agreement.
+
+### 6. Tax Indemnification Specifics
+
+6.1 The Seller shall indemnify the Buyer for any Actual Tax Liability arising in respect of taxable periods ending on or before the Closing Date.
+
+6.2 The amount of the Effective Tax Liability shall be the amount of Tax saved by a Zephyr Entity based on current Tax rates at the Closing Date.
+
+6.3 The Seller shall not be liable for any loss, unavailability, or failure to obtain any Accounts Relief, other than by utilisation or set-off, except in respect of any Carve-Out Claim.
+
+6.4 The Buyer shall notify the Seller of any Specific Tax Demand as soon as reasonably practicable and shall not settle, agree, pay, or compromise such demand without the prior written consent of the Seller, which consent shall not be unreasonably withheld, conditioned, or delayed.
+
+6.5 The Seller’s liability for any Loss in respect of a Tax Claim shall be reduced by the amount by which any liability of any Zephyr Entity to make an actual cash payment of Tax in respect of the relevant period is reduced as a result of the use or set-off of any Tax Relief which arises to any Zephyr Entity as a direct result of the matters giving rise to such Claim.
+
+## Escrow Provisions
+
+### 7. Escrow Holdback
+
+7.1 An amount equal to [Escrow_Percent]% of the Purchase Price shall be held in escrow (the “Escrow Amount”) for the benefit of the Buyer and Seller to secure the indemnification obligations of the Seller under this Agreement.
+
+7.2 The Escrow Amount shall be held by the Escrow Agent pursuant to the terms of the Escrow Agreement executed by the Parties concurrently with this Agreement.
+
+### 8. Release of Escrow
+
+8.1 The Escrow Amount, or any portion thereof, shall be released to the Seller upon the expiration of the indemnity survival periods, provided that no valid claims for indemnification remain outstanding.
+
+8.2 If any indemnification claim is made and is not resolved prior to the expiration of the escrow period, the Escrow Agent shall retain sufficient funds to satisfy such claim until final resolution.
+
+8.3 The Parties shall cooperate in good faith to resolve any disputes relating to the Escrow Amount promptly.
+
+## General Provisions
+
+### 9. Notice Requirements
+
+9.1 Any claim for indemnification under this Agreement shall be made by written notice delivered to the indemnifying Party within twenty (20) Business Days after the Buyer becomes aware of the facts giving rise to such claim.
+
+9.2 Such notice shall specify in reasonable detail the nature of the claim, the amount claimed, and the basis for the claim.
+
+9.3 Failure to provide timely notice shall only reduce the indemnifying Party’s liability if and to the extent such failure has actually prejudiced the indemnifying Party’s rights.
+
+9.4 All notices under this Agreement shall be in writing and shall include emails but not faxes.
+
+### 10. Governing Law
+
+10.1 This Agreement and any dispute or claim arising out of or in connection with it or its subject matter or formation (including non-contractual disputes or claims) shall be governed by and construed in accordance with the laws of Sweden.
+
+10.2 Any reference to a law, statute, regulation, directive, convention, or similar shall be deemed to include any amendments made thereto, and any law, statute, regulation, directive, convention, or similar that replaces or repeals such law, statute, regulation, directive, convention, or similar.
+
+### 11. Dispute Resolution
+
+11.1 Any dispute arising out of or in connection with this Agreement, including any question regarding its existence, validity, or termination, shall be finally resolved by arbitration administered by the Arbitration Institute of the Stockholm Chamber of Commerce in accordance with its rules.
+
+11.2 The arbitration shall be conducted by a sole arbitrator appointed in accordance with such rules.
+
+11.3 The language of the arbitration shall be English.
+
+11.4 The Parties agree that the decision of the arbitrator shall be final and binding.
+
+---
+
+*Note: All capitalized terms used but not defined herein shall have the meanings ascribed to them in the Agreement.*

@@ -29,6 +29,7 @@ class DraftType(Enum):
     MOTION_TO_TERMINATE = "motion_to_terminate"
     MOTION_TO_RESCIND = "motion_to_rescind"
     INDEMNITY_SECTION = "indemnity_section"
+    COMPLETE_SPA = "complete_spa"
     INVESTMENT_TERMS = "investment_terms"
     GENERIC = "generic"
 
@@ -349,22 +350,24 @@ Generate a comprehensive, detailed motion now. Use actual values from Decision A
     "loi": DocumentTypeConfig(
         input_types=["LOI", "Letter of Intent", "Letter of Intent to Purchase"],
         category=DocumentCategory.MA,
-        draft_type=DraftType.INDEMNITY_SECTION,
+        draft_type=DraftType.COMPLETE_SPA,
         precedent_search_type="SPA",
-        template_name="indemnity_section",
-        description="Letter of Intent → SPA Indemnity Section",
-        system_prompt="""You are an expert legal drafter with deep expertise in M&A transactions, specifically Stock Purchase Agreements and indemnity provisions. 
+        template_name="complete_spa",
+        description="Letter of Intent → Complete SPA Document",
+        system_prompt="""You are an expert legal drafter with deep expertise in M&A transactions, specifically Stock Purchase Agreements. 
 
-Your task is to generate precise, legally sound indemnity sections that:
-1. Accurately reflect the Deal Facts (Decision Atoms) provided - USE ACTUAL VALUES, NOT PLACEHOLDERS
-2. Follow standard M&A drafting conventions
-3. Are consistent and internally coherent
-4. Use clear, professional legal language
-5. Replace ALL placeholders with actual extracted values from Decision Atoms
+Your task is to generate a complete, legally sound Stock Purchase Agreement that:
+1. Accurately reflects the Deal Facts (Decision Atoms) provided - USE ACTUAL VALUES, NOT PLACEHOLDERS
+2. Follows standard M&A drafting conventions and structure
+3. Includes ALL standard SPA sections (Definitions, Purchase and Sale, Purchase Price, Representations and Warranties, Covenants, Conditions Precedent, Indemnification, Tax Matters, General Provisions, Governing Law)
+4. Is consistent and internally coherent across all sections
+5. Uses clear, professional legal language
+6. Replaces ALL placeholders with actual extracted values from Decision Atoms
+7. Follows the structure and style of precedent SPA documents provided
 
 CRITICAL: If a Decision Atom value is provided (e.g., purchase_price, cap_percent, basket_amount), you MUST use that exact value in the draft. Do NOT use placeholders like [cap_percent] or [basket_amount] if the value is available in the Deal Facts.
 
-Return only the draft text, formatted as markdown. Do not include explanatory text before or after the draft.""",
+Return only the complete SPA document text, formatted as markdown. Do not include explanatory text before or after the draft.""",
         key_facts_extractor={
             "purchase_price": "Purchase Price",
             "base_purchase_price": "Base Purchase Price",
@@ -388,7 +391,11 @@ Return only the draft text, formatted as markdown. Do not include explanatory te
             "buyer": "Buyer",
             "target_company": "Target Company"
         },
-        prompt_template="""You are an expert legal drafter specializing in M&A transactions. Generate a comprehensive indemnity section for a Stock Purchase Agreement (SPA) based on the following Deal Facts extracted from a Letter of Intent (LOI).
+        prompt_template="""You are an expert legal drafter specializing in M&A transactions. Generate a COMPLETE Stock Purchase Agreement (SPA) based on the following Deal Facts extracted from a Letter of Intent (LOI).
+
+## Party Information
+
+{party_section}
 
 ## Key Deal Facts
 
@@ -398,13 +405,17 @@ Return only the draft text, formatted as markdown. Do not include explanatory te
 
 {atoms_section}
 
+{implicit_terms_section}
+
+{loi_mapping_section}
+
 {policy_section}
 
 {inconsistency_section}
 
 {precedent_section}
 
-## CRITICAL INSTRUCTIONS - Follow These Requirements Strictly
+## CRITICAL INSTRUCTIONS - Generate Complete SPA Document
 
 ### 1. **USE ACTUAL VALUES - NO PLACEHOLDERS**
    - If a Decision Atom value is provided in the Deal Facts above, you MUST use that exact value
@@ -413,51 +424,167 @@ Return only the draft text, formatted as markdown. Do not include explanatory te
    - For percentages, use the actual percentage (e.g., 10%, not [cap_percent]%)
    - For time periods, use the actual months (e.g., 18 months, not [survival_general_months] months)
 
-### 2. **Indemnification Clause**
-   - Indemnification obligations of the Sellers
-   - Scope of indemnifiable claims
+### 2. **Complete SPA Structure - Generate ALL Sections**
+
+**CRITICAL**: You MUST generate a COMPLETE Stock Purchase Agreement document, NOT just the indemnification section. The document must start with a title and include ALL sections listed below.
+
+**Document Structure (Based on Zephyr SPA):**
+```
+# SALE AND PURCHASE AGREEMENT (OR STOCK PURCHASE AGREEMENT)
+
+[Parties Preamble - List Seller, Seller's Guarantor, Buyer, Buyer's Guarantor, Target Companies from Decision Atoms]
+
+[Background/Recitals - Brief explanation of the transaction, including Business, Target Companies, and Mexico Assets if applicable]
+
+## 1. DEFINITIONS, CONSTRUCTION AND INTERPRETATION
+[All definitions - including Business, Mexico Assets, Transaction, Carve-Out, Transitional Services, etc.]
+
+## 2. SALE AND PURCHASE (OR PURCHASE AND SALE)
+[Purchase of Shares and Mexico Assets if applicable]
+
+## 3. PURCHASE PRICE
+[Purchase price and payment terms]
+
+## 4. CONDITIONS PRECEDENT
+[All conditions including Regulatory Approvals, Works Council, Carve-Out Actions, Due Diligence]
+
+## 5. CLOSING
+[Closing mechanics and deliverables]
+
+## 6. WARRANTIES OF THE SELLER
+[Seller warranties]
+
+## 7. WARRANTIES OF THE SELLER'S GUARANTOR AND THE BUYER'S GUARANTOR
+[Guarantor warranties if applicable]
+
+## 8. WARRANTIES OF THE BUYER
+[Buyer warranties]
+
+## 9. THE CARVE OUT OF THE BUSINESS (if carve_out is mentioned)
+[Carve-Out mechanics, Carve-Out Step Plan, separation obligations]
+
+## 10. COVENANTS
+[Pre-closing and post-closing covenants, including Carve-Out commitments, Non-compete, Announcements]
+
+## 11. GUARANTEES
+[Guarantor provisions]
+
+## 12. COMPENSATION, REMEDIES AND LIMITATIONS (OR INDEMNIFICATION)
+[Indemnification provisions with caps, baskets, survival periods]
+
+## 13. TAX COVENANT (OR TAX MATTERS)
+[Tax covenant, Tax Returns allocation, Tax Refunds]
+
+## 14. PAYMENTS
+[Payment mechanics]
+
+## 15. MISCELLANEOUS (OR GENERAL PROVISIONS)
+[Exclusivity, Confidentiality, Notice, Assignment, Entire Agreement, etc.]
+
+[Signature Blocks]
+```
+
+Generate a complete Stock Purchase Agreement with the following sections (use precedent SPA structure as reference):
+
+**SECTION 1: DEFINITIONS (OR DEFINITIONS, CONSTRUCTION AND INTERPRETATION)**
+   - Define all capitalized terms used in the Agreement
+   - **CRITICAL Definitions to Include**:
+     * **"Business"**: If business_name is extracted (e.g., "Zephyr Entities"), define it as the business operated by the target companies
+     * **"Mexico Assets"**: If mexico_assets is mentioned, define as "Certain operating assets and liabilities in Mexico"
+     * **"Transaction"**: Define as including both share acquisition and Mexico Assets transfer if applicable
+     * **"Carve-Out"** or **"Carve-Out Step Plan"**: If carve_out is mentioned, define as legal and operational separation of the Business from Seller's retained group
+     * **"Transitional Services"**: If transitional_services is mentioned, define as services provided during transitional period
+     * **"Target Companies"**: Use actual target company names (e.g., "Zephyr HoldCo and Zephyr US NewCo")
+   - Standard Definitions: Effective Time, Business Day, Applicable Law, Encumbrance, Disclosed Information, etc.
+   - Use definitions from Decision Atoms and precedent SPAs
+
+**SECTION 2: PURCHASE AND SALE (OR SALE AND PURCHASE)**
+   - Purchase of Shares: Seller agrees to sell, Buyer agrees to buy the Shares (use target_company names from Decision Atoms)
+   - **Asset Transfer**: If mexico_assets is mentioned, include provisions for acquisition of Mexico Assets
+   - **Transaction Structure**: 
+     * If multiple target companies are mentioned (e.g., "Zephyr HoldCo and Zephyr US NewCo"), list them appropriately
+     * If mexico_assets is mentioned, include asset transfer mechanics
+     * Reference the "Transaction" as including both share acquisition and asset transfer if applicable
+   - Closing: Time and place of closing (use closing_date from Decision Atoms)
+   - Deliverables: Share certificates, resignations, etc.
+
+**SECTION 3: PURCHASE PRICE AND PAYMENT**
+   - Base Purchase Price: Use actual base_purchase_price or purchase_price from Decision Atoms
+   - Currency: Use currency from Decision Atoms (e.g., EUR, USD)
+   - Payment Terms: Use payment_terms from Decision Atoms or standard wire transfer
+   - Purchase Price Adjustment: 
+     * If price_adjustment is specified, include working capital and net debt adjustment mechanics
+     * Reference Adjustment Principles if mentioned
+     * Include post-closing true-up procedures
+
+**SECTION 4: REPRESENTATIONS AND WARRANTIES**
+   - Seller Warranties: Use seller_warranties from Decision Atoms or standard business, tax, and fundamental warranties
+   - Buyer Warranties: Use buyer_warranties from Decision Atoms or standard capacity and authority representations
+   - Knowledge Qualifiers: Include if specified in Decision Atoms
+   - Disclosed Information: Reference to disclosure schedules
+
+**SECTION 5: COVENANTS**
+   - Pre-Closing Covenants: Conduct of business, access, etc.
+   - **Carve-Out Commitments**: If carve_out is mentioned, include mutual obligations to cooperate on separation-related steps and transfer of employees, IP, contracts, and assets
+   - **Post-Closing Covenants**: 
+     * Non-compete and non-solicit: If non_compete_covenant is mentioned, include post-closing non-compete and key employee non-solicit restrictions
+     * Announcements: Require prior written approval for public announcements
+   - Confidentiality: Mutual undertakings to keep details confidential
+   - Use covenant_period from Decision Atoms if available
+
+**SECTION 6: CONDITIONS PRECEDENT**
+   - **Regulatory Approvals**: Include if regulatory_approvals_condition is true or if mentioned in LOI (antitrust, foreign investment, governmental approvals)
+   - **Works Council Consultation**: Include if works_council_consultation_condition is true or if mentioned in LOI (completion of mandatory employee-consultation procedures)
+   - **Carve-Out Actions**: Include if carve_out_actions_condition is true or if carve_out is mentioned (satisfactory completion of all actions identified as necessary for Business separation)
+   - **Due Diligence**: Include if due_diligence_condition is true or if mentioned in LOI (Buyer's completion of satisfactory legal, financial, and commercial due diligence)
+   - Accuracy of Warranties: Include if accuracy_of_warranties_condition is true
+   - Other standard conditions
+
+**SECTION 7: INDEMNIFICATION**
+   - Indemnification Obligations: Sellers indemnify Buyer for breaches, pre-Closing taxes, specified risks
    - **Cap on Indemnification**: 
-     * If cap_percent is provided, calculate the cap amount as: cap_percent% of purchase_price (or base_purchase_price)
-     * Use the actual calculated amount (e.g., "EUR 10,365,042.35" if cap_percent is 10% and purchase_price is EUR 103,650,423.50)
-     * Include language: "The Sellers' aggregate liability for indemnifiable claims shall not exceed [ACTUAL CAP AMOUNT], which represents [ACTUAL CAP PERCENT]% of the Base Purchase Price."
+     * If cap_percent is provided, calculate: cap_percent% of purchase_price
+     * Use actual calculated amount (e.g., "EUR 10,365,042.35" if cap_percent is 10% and purchase_price is EUR 103,650,423.50)
    - **Basket Provisions**:
-     * If basket_amount is provided, use the actual amount (e.g., "EUR 500,000", not "[basket_amount]")
-     * If basket_type is provided, use the actual type (e.g., "deductible basket", "first dollar basket", or "tipping basket")
-     * Include appropriate language based on basket_type
-
-### 3. **Limitations on Indemnification**
+     * If basket_amount is provided, use actual amount (e.g., "EUR 500,000")
+     * If basket_type is provided, use actual type (deductible, first dollar, or tipping)
    - **Survival Periods**:
-     * If survival_general_months is provided, use the actual number (e.g., "18 months", not "[survival_general_months] months")
-     * If survival_fundamental_months is provided, use the actual number (e.g., "36 months", not "[survival_fundamental_months] months")
-     * Include language: "The indemnification obligations of the Sellers shall survive for a period of [ACTUAL NUMBER] months following the Closing Date..."
-   - De minimis threshold if specified (use actual amount if provided)
-   - Knowledge qualifiers if applicable
+     * If survival_general_months is provided, use actual number (e.g., "18 months")
+     * If survival_fundamental_months is provided, use actual number (e.g., "36 months")
+   - **Escrow Provisions**:
+     * If escrow_percent is provided, calculate: escrow_percent% of purchase_price
+     * Use actual calculated amount and duration
+   - De minimis threshold if specified
+   - Notice requirements
 
-### 4. **Escrow Provisions**
-   - **Escrow Amount**:
-     * If escrow_percent is provided, calculate: escrow_percent% of purchase_price (or base_purchase_price)
-     * Use the actual calculated amount (e.g., "EUR 10,365,042.35" if escrow_percent is 10% and purchase_price is EUR 103,650,423.50)
-     * Include language: "An amount equal to [ACTUAL ESCROW AMOUNT], which represents [ACTUAL ESCROW PERCENT]% of the Base Purchase Price, shall be held in escrow..."
-   - Escrow duration if specified (use actual months if escrow_duration is provided)
-   - Release conditions
+**SECTION 8: TAX MATTERS (OR TAX COVENANT)**
+   - **Tax Covenant**: Pre-Closing tax liabilities and specified Actual Tax Liabilities arising from carve-out actions (reference Schedule 13 if mentioned)
+   - **Tax Returns**: 
+     * If tax_returns_allocation is mentioned: Seller responsible for pre-closing tax filings, Buyer for post-closing filings
+     * Include mutual information-sharing and comment rights
+   - **Tax Refunds**: If tax_refund_allocation is mentioned, include allocation of tax refunds, transfer taxes, and related items
+   - Tax Indemnification: Seller's indemnification obligations for pre-Closing tax liabilities
+   - Use tax-related Decision Atoms if available
 
-### 5. **General Provisions**
-   - Notice requirements (use actual period if notice_period is provided)
-   - Governing law (use actual jurisdiction if governing_law is provided, e.g., "Sweden", not "[governing_law]")
-   - Dispute resolution (use actual method if dispute_resolution is provided, e.g., "arbitration in Stockholm under the SCC Arbitration Institute Rules", not "[dispute_resolution]")
+**SECTION 9: GENERAL PROVISIONS (OR MISCELLANEOUS)**
+   - **Exclusivity**: If exclusivity_period is mentioned, include exclusivity period provision (Seller will not negotiate with other parties for specified period)
+   - **Confidentiality**: Explicit LOI confidentiality provision (all terms of LOI and information shared for due diligence remain confidential)
+   - Notice Requirements: Use notice_period from Decision Atoms
+   - Assignment: Standard assignment restrictions
+   - Entire Agreement: Merger clause
+   - Severability: Standard severability clause
+   - Amendments: Amendment procedures
+   - **Guarantors**: If guarantors are mentioned, include provisions for Seller's Guarantor and Buyer's Guarantor
 
-### 6. **Purchase Price References**
-   - Always reference the actual purchase_price (or base_purchase_price) when calculating percentages
-   - Format monetary values with proper currency and thousands separators (e.g., "EUR 103,650,423.50")
-   - Use the currency from the Deal Facts if provided
+**SECTION 10: GOVERNING LAW AND DISPUTE RESOLUTION**
+   - Governing Law: Use governing_law from Decision Atoms (e.g., "Swedish law")
+   - Dispute Resolution: Use dispute_resolution from Decision Atoms (e.g., "Arbitration in Stockholm under the SCC Arbitration Institute Rules")
+   - Jurisdiction: Use location from Decision Atoms if available
 
-### 7. **Handling Missing Values - Standard Market Terms**
-   - If a key fact is NOT provided in the Deal Facts above (marked as "Not extracted"), use standard market terms for mid-market M&A transactions
-   - **CRITICAL**: When using standard market terms, you MUST explicitly note this in the draft
-   - Add a note at the end of the relevant section, for example:
-     * "The following terms are standard market terms as the LOI did not specify: [list the terms]"
-     * Or: "The cap percentage, basket amount, and survival periods set forth above are standard market terms, as these were not specified in the LOI."
-   - Standard market terms for mid-market M&A typically include:
+### 3. **Handling Missing Values - Standard Market Terms**
+   - If a key fact is NOT provided in the Deal Facts above, use standard market terms for mid-market M&A transactions
+   - **CRITICAL**: When using standard market terms, explicitly note this in the draft
+   - Standard market terms typically include:
      * Cap: 10-15% of purchase price
      * Basket: EUR 500,000 - EUR 1,000,000 (deductible basket)
      * Survival: 18-24 months (general), 36 months (fundamental warranties)
@@ -476,11 +603,16 @@ Return only the draft text, formatted as markdown. Do not include explanatory te
 
 ## Output Format
 
-Return the draft as structured markdown with clear section headings:
-- Use ## for main sections (e.g., "## Indemnification")
-- Use ### for subsections
-- Use numbered lists for detailed provisions
-- Include placeholders like [Seller] and [Buyer] for party names ONLY if seller/buyer names are not in Deal Facts
+Return the COMPLETE SPA as structured markdown with clear section headings:
+- Use # for document title: "# STOCK PURCHASE AGREEMENT"
+- Use ## for main sections (e.g., "## 1. DEFINITIONS", "## 2. PURCHASE AND SALE")
+- Use ### for subsections (e.g., "### 1.1 Definitions")
+- Use numbered lists for detailed provisions (1.1, 1.2, etc.)
+- **CRITICAL**: Use actual party names from the Party Information section above. Party names must be actual entity/company names, NOT descriptive text or clauses.
+- **Target Company Names**: If target company names are extracted (e.g., "Zephyr HoldCo", "Zephyr US NewCo"), use those exact names. If multiple target companies are mentioned, list them appropriately (e.g., "Zephyr HoldCo and Zephyr US NewCo").
+- **Business Name**: If a business name is extracted (e.g., "Zephyr Entities"), you may reference it in the recitals or definitions section as the "Business".
+- If party names are not provided, use placeholders like [Seller Name], [Buyer Name], [Target Company Name] and note that they should be filled in.
+- Follow the structure and style of precedent SPA documents provided
 
 ## Example Value Usage
 
@@ -497,8 +629,415 @@ If basket_amount = 500000 and currency = EUR:
 If survival_general_months = 18:
 - Use: "18 months" (not "[survival_general_months] months")
 
-Generate the indemnity section now. Remember: USE ACTUAL VALUES FROM DEAL FACTS, NOT PLACEHOLDERS:""",
-        instructions="Generate an indemnity section for a Stock Purchase Agreement based on the Deal Facts extracted from the Letter of Intent. Use actual values from Decision Atoms, not placeholders."
+## Precedent SPA Structure Reference
+
+Use the precedent SPA documents provided (especially the Zephyr SPA) to understand:
+- Standard clause numbering and structure (e.g., 1.1, 1.2, 2.1, etc.)
+- Typical language and phrasing for each section
+- Cross-referencing patterns between sections
+- Definition placement and format (Section 1.1 typically contains all definitions)
+- Section organization and hierarchy
+- Standard boilerplate language for each section type
+
+**CRITICAL**: The precedent SPA structure should guide the overall document organization, but you MUST populate all sections with actual values from the LOI Decision Atoms provided above.
+
+## Document Structure Requirements
+
+1. **Start with document title**: "# STOCK PURCHASE AGREEMENT"
+2. **Include parties preamble**: List Seller, Buyer, and Target Company from Decision Atoms
+3. **Include recitals**: Brief recitals explaining the transaction
+4. **Generate all 10 sections** as detailed above
+5. **Use proper numbering**: Section 1, Section 2, etc., with subsections 1.1, 1.2, etc.
+6. **Include signature blocks** at the end
+
+## CRITICAL: Generate Complete Document
+
+You MUST generate a COMPLETE Stock Purchase Agreement document, not just the indemnification section. The document must include:
+
+1. **Document Title and Header**: "# STOCK PURCHASE AGREEMENT"
+2. **Parties Section**: List all parties (Seller, Buyer, Target Company) from Decision Atoms
+3. **Recitals**: Brief recitals explaining the transaction
+4. **All 10 Main Sections** as detailed above (Definitions, Purchase and Sale, Purchase Price, Representations and Warranties, Covenants, Conditions Precedent, Indemnification, Tax Matters, General Provisions, Governing Law)
+5. **Proper Numbering**: Use Section 1, Section 2, etc., with subsections 1.1, 1.2, etc.
+6. **Signature Blocks**: Include signature blocks at the end
+
+**DO NOT** generate only the indemnification section. Generate the ENTIRE Stock Purchase Agreement document with all sections.
+
+Generate the COMPLETE Stock Purchase Agreement now. Include all 10 sections listed above. Remember: USE ACTUAL VALUES FROM DEAL FACTS, NOT PLACEHOLDERS. Follow the precedent SPA structure but populate with LOI Decision Atoms.""",
+        instructions="Generate a complete Stock Purchase Agreement based on the Deal Facts extracted from the Letter of Intent. Use actual values from Decision Atoms, not placeholders. Include all standard SPA sections following the precedent SPA structure.",
+        extraction_patterns={
+            # LOI-specific extraction patterns - focus on implicit terms and SPA mappings
+            "node_patterns": [
+                # Purchase Price patterns
+                {
+                    "pattern_id": "loi_purchase_price",
+                    "name": "Purchase Price",
+                    "node_type": "EconomicTerm",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Purchase\s+Price|Base\s+Purchase\s+Price|purchase\s+price)\s*(?:[:=]|shall\s+be|is|of)?\s*(?:EUR|USD|GBP|CHF)?\s*([\d,]+\.?\d*)',
+                    "confidence_threshold": 0.9,
+                    "priority": "critical",
+                    "properties": {
+                        "extract_name": "purchase_price",
+                        "extract_value": True,
+                        "extract_currency": True
+                    }
+                },
+                # Adjustment references
+                {
+                    "pattern_id": "loi_adjustment_reference",
+                    "name": "Adjustment Reference",
+                    "node_type": "EconomicTerm",
+                    "method": "regex",
+                    "pattern": r'\b(?:subject\s+to|pursuant\s+to|per)\s+(?:customary|standard)?\s*(?:net\s+debt|working\s+capital)\s*(?:adjustment|adjustments)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "adjustment_mechanic",
+                        "inference": "Requires working capital and net debt adjustment"
+                    }
+                },
+                # Schedule references
+                {
+                    "pattern_id": "loi_schedule_reference",
+                    "name": "Schedule Reference",
+                    "node_type": "Schedule",
+                    "method": "regex",
+                    "pattern": r'(?:Schedule|Schedule\s+)(\d+\.?\d*[A-Z]?)\s*(?:of|to|in|attached|hereto)',
+                    "confidence_threshold": 0.9,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "schedule_reference",
+                        "extract_schedule_number": 1
+                    }
+                },
+                # Standard term references
+                {
+                    "pattern_id": "loi_standard_terms",
+                    "name": "Standard Terms Reference",
+                    "node_type": "LegalConcept",
+                    "method": "regex",
+                    "pattern": r'\b(?:customary|standard|typical|usual)\s+(?:M&A|M\s*&\s*A|merger\s+and\s+acquisition|transaction|deal)\s+(?:terms|provisions|warranties|indemnities)',
+                    "confidence_threshold": 0.7,
+                    "priority": "medium",
+                    "properties": {
+                        "extract_name": "standard_ma_terms",
+                        "inference": "Use standard market terms for mid-market M&A"
+                    }
+                },
+                # Implicit indemnification terms
+                {
+                    "pattern_id": "loi_implicit_indemnity",
+                    "name": "Implicit Indemnity Terms",
+                    "node_type": "LegalConcept",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:indemnif|indemnity|indemnification)\w*\s+(?:for|against|of)\s+(?:pre-closing|pre\s+closing|pre-Closing|pre\s+Closing)\s+(?:tax|liabilities|claims)',
+                    "confidence_threshold": 0.8,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "indemnification_scope",
+                        "inference": "Seller indemnifies for pre-closing matters"
+                    }
+                },
+                # Party name extraction patterns
+                {
+                    "pattern_id": "loi_seller_name",
+                    "name": "Seller Name",
+                    "node_type": "Party",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Seller|Sellers?|Vendor|Vendors?)\s*(?:[:\(]|shall\s+be|is|are)?\s*([A-Z][A-Za-z0-9\s&,\.\-]+?)(?:\s*[,;\)]|\s*$|\s*\(|a\s+company)',
+                    "confidence_threshold": 0.85,
+                    "priority": "critical",
+                    "properties": {
+                        "extract_name": "seller_name",
+                        "extract_value": True,
+                        "party_type": "seller"
+                    }
+                },
+                {
+                    "pattern_id": "loi_buyer_name",
+                    "name": "Buyer Name",
+                    "node_type": "Party",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Buyer|Buyers?|Purchaser|Purchasers?|Acquirer|Acquirers?)\s*(?:[:\(]|shall\s+be|is|are)?\s*([A-Z][A-Za-z0-9\s&,\.\-]+?)(?:\s*[,;\)]|\s*$|\s*\(|a\s+company)',
+                    "confidence_threshold": 0.85,
+                    "priority": "critical",
+                    "properties": {
+                        "extract_name": "buyer_name",
+                        "extract_value": True,
+                        "party_type": "buyer"
+                    }
+                },
+                {
+                    "pattern_id": "loi_target_company",
+                    "name": "Target Company Name",
+                    "node_type": "Party",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Target|Target\s+Company|Company|the\s+Company|Acquired\s+Company|Acquisition\s+Target|shares\s+in|shares\s+of)\s*(?:[:\(]|shall\s+be|is|are|means)?\s*([A-Z][A-Za-z0-9\s&,\.\-]+?)(?:\s*[,;\)]|\s*$|\s*\(|a\s+company|and)',
+                    "confidence_threshold": 0.85,
+                    "priority": "critical",
+                    "properties": {
+                        "extract_name": "target_company",
+                        "extract_value": True,
+                        "party_type": "target"
+                    }
+                },
+                {
+                    "pattern_id": "loi_business_name",
+                    "name": "Business Name",
+                    "node_type": "LegalConcept",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Business|the\s+Business|operates\s+the\s+Business|Business\s+\(["\']?)([A-Z][A-Za-z0-9\s&,\.\-]+?)(?:["\']?\)|Entities|Entity)',
+                    "confidence_threshold": 0.8,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "business_name",
+                        "extract_value": True
+                    }
+                },
+                {
+                    "pattern_id": "loi_acquired_companies",
+                    "name": "Acquired Companies",
+                    "node_type": "Party",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:shares\s+in|shares\s+of|acquire|acquiring|purchase|purchasing)\s+([A-Z][A-Za-z0-9\s&,\.\-]+?)(?:\s+and\s+([A-Z][A-Za-z0-9\s&,\.\-]+?))?(?:\s*[,;\)]|\s*$)',
+                    "confidence_threshold": 0.8,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "acquired_companies",
+                        "extract_value": True,
+                        "extract_multiple": True
+                    }
+                },
+                # Escrow references
+                {
+                    "pattern_id": "loi_escrow_reference",
+                    "name": "Escrow Reference",
+                    "node_type": "EconomicTerm",
+                    "method": "regex",
+                    "pattern": r'\b(?:escrow|holdback|hold\s+back)\s*(?:amount|percentage|percent|%)?\s*(?:of|equal\s+to)?\s*(?:EUR|USD|GBP|CHF)?\s*([\d,]+\.?\d*)?\s*(?:%|percent)?',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "escrow_percent",
+                        "extract_value": True
+                    }
+                },
+                # Survival period references
+                {
+                    "pattern_id": "loi_survival_reference",
+                    "name": "Survival Period Reference",
+                    "node_type": "TimingConcept",
+                    "method": "regex",
+                    "pattern": r'\b(?:survival\s+period|survive\s+for|survival)\s+(?:of\s+)?(\d+)\s+(?:month|months|year|years)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "survival_general_months",
+                        "extract_duration": 1
+                    }
+                },
+                # Governing law
+                {
+                    "pattern_id": "loi_governing_law",
+                    "name": "Governing Law",
+                    "node_type": "ContextualConcept",
+                    "method": "regex",
+                    "pattern": r'\b(?:governed\s+by|subject\s+to|under)\s+(?:the\s+)?(?:laws?|law)\s+of\s+([A-Z][a-zA-Z\s]+?)(?=\s*[,\.]|\s*$|\n)',
+                    "confidence_threshold": 0.9,
+                    "priority": "critical",
+                    "properties": {
+                        "extract_name": "governing_law",
+                        "extract_value": 1
+                    }
+                },
+                # Dispute resolution
+                {
+                    "pattern_id": "loi_dispute_resolution",
+                    "name": "Dispute Resolution",
+                    "node_type": "LegalConcept",
+                    "method": "regex",
+                    "pattern": r'\b(?:arbitration|arbitrate|dispute\s+resolution)\s+(?:in|at|under)\s+([A-Z][a-zA-Z\s]+?)(?:\s+under\s+([A-Z][a-zA-Z\s]+?))?',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "dispute_resolution",
+                        "extract_venue": 1,
+                        "extract_rules": 2
+                    }
+                },
+                # Mexico Assets
+                {
+                    "pattern_id": "loi_mexico_assets",
+                    "name": "Mexico Assets",
+                    "node_type": "ContractualObject",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Mexico\s+Assets?|Mexico\s+assets?|operating\s+assets?\s+and\s+liabilities?\s+in\s+Mexico|assets?\s+and\s+liabilities?\s+in\s+Mexico)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "mexico_assets",
+                        "extract_value": True,
+                        "object_type": "asset"
+                    }
+                },
+                # Carve-Out references
+                {
+                    "pattern_id": "loi_carve_out",
+                    "name": "Carve-Out",
+                    "node_type": "LegalConcept",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Carve\s*[-]?Out|carve\s*[-]?out|Carve\s*[-]?Out\s+Step\s+Plan|legal\s+and\s+operational\s+separation|separation\s+of\s+the\s+Business)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "carve_out",
+                        "extract_value": True,
+                        "inference": "Requires carve-out mechanics and step plan"
+                    }
+                },
+                # Transitional Services
+                {
+                    "pattern_id": "loi_transitional_services",
+                    "name": "Transitional Services",
+                    "node_type": "LegalConcept",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Transitional\s+Services|transitional\s+services|TSA|transitional\s+services\s+agreement)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "transitional_services",
+                        "extract_value": True,
+                        "inference": "Requires transitional services agreement"
+                    }
+                },
+                # Works Council Consultation
+                {
+                    "pattern_id": "loi_works_council",
+                    "name": "Works Council Consultation",
+                    "node_type": "ConditionPrecedent",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Works\s+Council|works\s+council|employee\s*[-]?consultation|mandatory\s+employee\s*[-]?consultation)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "works_council_consultation_condition",
+                        "extract_value": True,
+                        "condition_type": "regulatory"
+                    }
+                },
+                # Carve-Out Actions condition
+                {
+                    "pattern_id": "loi_carve_out_actions",
+                    "name": "Carve-Out Actions",
+                    "node_type": "ConditionPrecedent",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Carve\s*[-]?Out\s+Actions|carve\s*[-]?out\s+actions|satisfactory\s+completion\s+of\s+.*?separation|Business\s+separation)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "carve_out_actions_condition",
+                        "extract_value": True,
+                        "condition_type": "operational"
+                    }
+                },
+                # Non-compete / Non-solicit
+                {
+                    "pattern_id": "loi_non_compete",
+                    "name": "Non-Compete",
+                    "node_type": "Covenant",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:non\s*[-]?compete|non\s*[-]?solicit|non\s*[-]?solicitation|post\s*[-]?closing\s+restrictions)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "non_compete_covenant",
+                        "extract_value": True,
+                        "covenant_type": "post_closing"
+                    }
+                },
+                # Tax Returns allocation
+                {
+                    "pattern_id": "loi_tax_returns",
+                    "name": "Tax Returns",
+                    "node_type": "LegalConcept",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Tax\s+Returns|tax\s+returns|pre\s*[-]?closing\s+tax\s+filings|post\s*[-]?closing\s+tax\s+filings)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "tax_returns_allocation",
+                        "extract_value": True,
+                        "inference": "Seller responsible for pre-closing, Buyer for post-closing"
+                    }
+                },
+                # Tax Refunds
+                {
+                    "pattern_id": "loi_tax_refunds",
+                    "name": "Tax Refunds",
+                    "node_type": "EconomicTerm",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Tax\s+Refund|tax\s+refund|tax\s+refunds|allocation\s+of\s+tax\s+refunds)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "tax_refund_allocation",
+                        "extract_value": True,
+                        "inference": "Allocation of tax refunds to be governed by SPA"
+                    }
+                },
+                # Exclusivity
+                {
+                    "pattern_id": "loi_exclusivity",
+                    "name": "Exclusivity",
+                    "node_type": "Covenant",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Exclusivity|exclusivity|exclusive\s+negotiation|not\s+negotiate\s+with\s+other\s+party)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "exclusivity_period",
+                        "extract_value": True,
+                        "extract_duration": True,
+                        "covenant_type": "pre_closing"
+                    }
+                },
+                # Due Diligence
+                {
+                    "pattern_id": "loi_due_diligence",
+                    "name": "Due Diligence",
+                    "node_type": "ConditionPrecedent",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:Due\s+Diligence|due\s+diligence|satisfactory\s+due\s+diligence|completion\s+of\s+due\s+diligence)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "due_diligence_condition",
+                        "extract_value": True,
+                        "condition_type": "commercial"
+                    }
+                },
+                # Operating Entities
+                {
+                    "pattern_id": "loi_operating_entities",
+                    "name": "Operating Entities",
+                    "node_type": "Party",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:operating\s+entities|Local\s+Business\s+Asset\s+Transferors|Share\s+Sale\s+Entities)',
+                    "confidence_threshold": 0.8,
+                    "priority": "medium",
+                    "properties": {
+                        "extract_name": "operating_entities",
+                        "extract_value": True,
+                        "party_type": "operating"
+                    }
+                }
+            ],
+            "relationship_patterns": [
+                # Note: LOI-to-SPA mapping is handled programmatically in EnhancedLOIExtractor
+                # rather than via relationship patterns, as it requires inference logic
+            ]
+        }
     ),
     "spa": DocumentTypeConfig(
         input_types=["SPA", "Share Purchase Agreement", "Stock Purchase Agreement"],

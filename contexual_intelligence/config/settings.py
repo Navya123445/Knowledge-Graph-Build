@@ -165,7 +165,7 @@ REQUEST_TIMEOUT = int(os.getenv('REQUEST_TIMEOUT', '60'))  # Request timeout in 
 PARALLEL_EXTRACTION = os.getenv('PARALLEL_EXTRACTION', 'true').lower() == 'true'  # Enable parallel Decision Atom extraction
 EXTRACTION_MAX_WORKERS = int(os.getenv('EXTRACTION_MAX_WORKERS', '15'))  # Number of parallel workers for extraction (increased for performance)
 ENABLE_HYBRID_ENHANCEMENT = os.getenv('ENABLE_HYBRID_ENHANCEMENT', 'false').lower() == 'true'  # Enable hybrid graph enhancement (disabled by default for speed)
-FAST_MODE = os.getenv('FAST_MODE', 'true').lower() == 'true'  # Fast mode: skip hybrid enhancement, use parallel extraction (enabled by default)
+FAST_MODE = os.getenv('FAST_MODE', 'false').lower() == 'true'  # Fast mode: skip hybrid enhancement and canonical extraction (disabled by default to ensure canonical nodes)
 
 # ============================================================================
 # OCR Enhancement Configuration

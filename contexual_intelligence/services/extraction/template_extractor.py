@@ -27,6 +27,8 @@ class ExtractionMethod(str, Enum):
     LLM = "llm"  # LLM-based extraction
     RULE_BASED = "rule_based"  # Rule-based logic
     HYBRID = "hybrid"  # Combination of methods
+    LLM_REGEX_HYBRID = "llm_regex_hybrid"  # LLM + Regex hybrid approach
+    LLM_BASED = "llm_based"  # LLM-based extraction (alias for LLM)
 
 
 @dataclass
@@ -359,6 +361,14 @@ class TemplateExtractor:
                 elif pattern.method == ExtractionMethod.HYBRID:
                     nodes = self._extract_hybrid(pattern, text, clause_id, page_number)
                     extracted_nodes.extend(nodes)
+                elif pattern.method == ExtractionMethod.LLM_REGEX_HYBRID:
+                    # LLM + Regex hybrid: try regex first, fallback to LLM if needed
+                    nodes = self._extract_hybrid(pattern, text, clause_id, page_number)
+                    extracted_nodes.extend(nodes)
+                elif pattern.method == ExtractionMethod.LLM_BASED:
+                    # Alias for LLM method
+                    nodes = self._extract_with_llm(pattern, text, clause_id, page_number)
+                    extracted_nodes.extend(nodes)
             except Exception as e:
                 logger.warning(f"Error extracting with pattern {pattern.pattern_id}: {e}")
                 continue
@@ -463,7 +473,14 @@ class TemplateExtractor:
                 if isinstance(prop_value, int):
                     # Capture group index
                     if prop_value <= len(match.groups()):
-                        extracted_value = match.group(prop_value).strip()
+                        group_value = match.group(prop_value)
+                        # Fix: Handle None values from optional capture groups
+                        if group_value is None:
+                            logger.debug(f"Capture group {prop_value} returned None for pattern {pattern.pattern_id}")
+                            continue
+                        extracted_value = group_value.strip() if group_value else None
+                        if extracted_value is None:
+                            continue
                         # Enhanced: Normalize monetary values
                         if prop_key == "extract_value" and pattern.node_type == "EconomicTerm":
                             extracted_value = self._normalize_monetary_value(extracted_value, node_data.get("extract_currency"))
@@ -477,6 +494,29 @@ class TemplateExtractor:
             # Get the key property (name) for validation
             key_prop = node_data.get("name") or node_data.get("extract_name") or node_data.get("description")
             
+            # FIXED: Generate name if missing (especially for obligation_shall pattern)
+            if not key_prop:
+                # Try to generate a meaningful name from available properties
+                if pattern.pattern_id == "obligation_shall" or pattern.pattern_id == "obligation_must":
+                    # For obligations, use party + description or pattern-based name
+                    party = node_data.get("extract_party_obligor", "").strip()
+                    desc = node_data.get("extract_description", "").strip()
+                    if party and desc:
+                        # Create name from first few words of description
+                        desc_words = desc.split()[:3]  # First 3 words
+                        key_prop = f"{party} {pattern.pattern_id.replace('obligation_', '').title()} {''.join(desc_words)}"
+                    elif desc:
+                        key_prop = f"Obligation: {desc[:50]}"  # First 50 chars of description
+                    else:
+                        key_prop = f"{pattern.node_type}_{pattern.pattern_id}"
+                else:
+                    # For other patterns, use pattern-based name
+                    key_prop = f"{pattern.node_type}_{pattern.pattern_id}"
+                
+                # Set the generated name
+                node_data["name"] = key_prop
+                node_data["extract_name"] = key_prop
+            
             # Validate node name - reject garbled text
             if key_prop:
                 if not self._is_valid_node_name(key_prop):
@@ -486,7 +526,7 @@ class TemplateExtractor:
                 node_data["id"] = f"{pattern.node_type}_{hash(key_prop) % 1000000}"
                 nodes.append(node_data)
             else:
-                # If no key property, still add but log warning
+                # This should not happen now, but keep as fallback
                 logger.warning(f"Extracted node without name property (pattern: {pattern.pattern_id})")
         
         return nodes
