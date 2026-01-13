@@ -30,6 +30,7 @@ class NodeType(str, Enum):
     DOCUMENT = "Document"
     CLAUSE = "Clause"
     SCHEDULE = "Schedule"  # Document schedules/appendices
+    DISCLOSURE_ITEM = "DisclosureItem"  # Disclosure items in schedules
     
     # Term and concept nodes
     TERM = "Term"  # Legal terms/definitions (from qlaws-graph integration)
@@ -45,10 +46,12 @@ class NodeType(str, Enum):
     # Obligation and performance nodes
     OBLIGATION = "Obligation"  # Legal obligations (who must do what)
     OBLIGATION_SET = "ObligationSet"  # Grouped obligations
+    RIGHT = "Right"  # Rights (who may do what, when)
     COVENANT = "Covenant"  # Covenants and undertakings
     
     # Party and entity nodes
     PARTY = "Party"
+    PARTY_ROLE = "PartyRole"  # Buyer/Seller/Disclosing Party/Service Provider roles
     PERSON = "Person"
     ORGANIZATION = "Organization"
     LEGAL_ENTITY = "LegalEntity"  # Legal entities with ownership structure
@@ -72,20 +75,56 @@ class NodeType(str, Enum):
     POLICY = "Policy"
     CONDITION = "Condition"  # Conditions precedent/subsequent
     CONDITION_PRECEDENT = "ConditionPrecedent"  # Conditions that must be satisfied
+    APPROVAL_CONSENT = "ApprovalConsent"  # Regulatory, third-party, board/shareholder approvals/consents
+    
+    # Evidence and provenance nodes
+    EVIDENCE = "Evidence"  # Evidence nodes (email, attachment, data room doc, term sheet line, prior deal, user input)
     
     # Risk and liability nodes
-    INDEMNITY = "Indemnity"  # Indemnification provisions
+    INDEMNITY = "Indemnity"  # Indemnification provisions (general)
     WARRANTY = "Warranty"  # Warranties and representations
-    RISK_ALLOCATION = "RiskAllocation"  # Risk allocation mechanisms
+    RISK = "Risk"  # Risk (litigation, IP, data, regulatory, tax, termination) - the actual risk
+    RISK_ALLOCATION = "RiskAllocation"  # Risk allocation mechanisms (how risk is allocated, e.g., via indemnity)
+    
+    # Threshold and limitation nodes (Core Ontology)
+    THRESHOLD = "Threshold"  # Threshold (cap, basket, materiality, time limits) - generic threshold concept
+    
+    # SPA Module - Specialized nodes for Stock Purchase Agreements
+    CONSIDERATION = "Consideration"  # Purchase price mechanics
+    REPRESENTATIONS_WARRANTIES = "RepresentationsWarranties"  # Rep categories
+    COVENANTS = "Covenants"  # Ongoing obligations
+    INDEMNITY_LIMITATIONS = "IndemnityLimitations"  # Cap, basket, survival
+    DISCLOSURE_SCHEDULES = "DisclosureSchedules"  # Schedule mappings (container for DisclosureItems)
+    ESCROW_ARRANGEMENT = "EscrowArrangement"  # Escrow holdback arrangements
+    SURVIVAL_PERIOD = "SurvivalPeriod"  # Survival periods for warranties/indemnities
+    DEAL_STRUCTURE = "DealStructure"  # Share vs asset deal structure
+    EQUITY_INSTRUMENT = "EquityInstrument"  # Equity instruments (shares, options, etc.)
+    # Note: CAP and BASKET are specific instances of THRESHOLD (threshold_type="cap" or "basket")
+    # They are kept for SPA-specific extraction but should link to THRESHOLD nodes
+    CAP = "Cap"  # Indemnity cap (percentage or amount) - instance of THRESHOLD
+    BASKET = "Basket"  # Indemnity basket (first dollar, deductible, tipping) - instance of THRESHOLD
     
     # Outcome and venue nodes
     OUTCOME = "Outcome"
     VENUE = "Venue"
     JURISDICTION = "Jurisdiction"
+    LAW = "Law"  # Governing law (e.g., "Delaware General Corporation Law", "New York Law")
     INDUSTRY = "Industry"
+    
+    # Payment and financial transaction nodes
+    PAYMENT = "Payment"  # Payment transactions (explicit payment node type, distinct from Consideration)
     
     # Generic concept node (fallback)
     CONCEPT = "Concept"  # Generic legal concepts, terms, definitions
+    
+    # Clause Graph (Library Layer)
+    CLAUSE_TEMPLATE = "ClauseTemplate"  # Clause template in library layer
+    
+    # Policy Graph (Firm Layer)
+    POLICY_RULE = "PolicyRule"  # Policy rule in firm layer (the rule definition)
+    POLICY_EVALUATION = "PolicyEvaluation"  # Policy evaluation result (evaluation process/outcome)
+    POLICY_DECISION = "PolicyDecision"  # Policy decision (final decision: approve/reject/override) - outcome of evaluation
+    POLICY_FLAG = "PolicyFlag"  # Policy compliance flag (specific type of decision indicating compliance issue)
 
 
 # ============================================================================
@@ -112,7 +151,9 @@ class EdgeType(str, Enum):
     
     # Term and definition relationships
     DEFINED_IN = "DEFINED_IN"  # DefinedTerm → Clause (where term is defined)
+    CLAUSE_DEFINES_TERM = "CLAUSE_DEFINES_TERM"  # Clause → DefinedTerm (alternative direction for clarity)
     REFERENCED_IN = "REFERENCED_IN"  # Term/Concept → Clause (where referenced)
+    TERM_REFERENCED_IN_CLAUSE = "TERM_REFERENCED_IN_CLAUSE"  # Term/Concept → Clause (explicit naming for clarity)
     HAS_SYNONYM = "HAS_SYNONYM"  # DefinedTerm → DefinedTerm (synonym relationship)
     BELONGS_TO_DOMAIN = "BELONGS_TO_DOMAIN"  # Term → Domain (domain classification)
     ANCHORS = "ANCHORS"  # DefinedTerm → Node (foundational anchor)
@@ -127,6 +168,9 @@ class EdgeType(str, Enum):
     ALIGNS_WITH = "ALIGNS_WITH"  # Clause/DecisionAtom → Policy
     VIOLATES = "VIOLATES"  # Clause/DecisionAtom → Policy
     GOVERNED_BY = "GOVERNED_BY"  # Matter/Clause → Policy
+    EVALUATED_BY = "EVALUATED_BY"  # Clause/Term → PolicyRule
+    RESULTS_IN = "RESULTS_IN"  # Clause/Term → PolicyDecision/Flag
+    SELECTED_FROM = "SELECTED_FROM"  # Clause instance → ClauseTemplate (with selection rationale)
     
     # Economic and financial relationships
     INCLUDED_IN = "INCLUDED_IN"  # EconomicTerm → EconomicTerm (e.g., WorkingCapital → PurchasePrice)
@@ -141,6 +185,7 @@ class EdgeType(str, Enum):
     BACKED_BY = "BACKED_BY"  # Obligation/ObligationSet → Party (guarantor backing)
     GUARANTEES = "GUARANTEES"  # Party → ObligationSet (party guarantees obligations)
     SURVIVES_UNTIL = "SURVIVES_UNTIL"  # Obligation/Warranty → TimingConcept (survival period)
+    REP_CATEGORY_SURVIVES_UNTIL = "REP_CATEGORY_SURVIVES_UNTIL"  # RepresentationWarranty → SurvivalPeriod (specific for rep categories)
     DUE_AT = "DUE_AT"  # Obligation → TimingConcept (when obligation is due)
     
     # Qualifier and limitation relationships
@@ -159,6 +204,8 @@ class EdgeType(str, Enum):
     
     # Event and condition relationships
     REQUIRED_FOR = "REQUIRED_FOR"  # ConditionPrecedent → EventConcept (required for event)
+    REQUIRES = "REQUIRES"  # Obligation → Approval/Consent/Event
+    SATISFIED_BY = "SATISFIED_BY"  # ConditionPrecedent → Evidence/Approval/Event
     DEPENDS_ON = "DEPENDS_ON"  # ConditionPrecedent → ThirdPartyConsent/Entity (dependency)
     WAIVED_BY = "WAIVED_BY"  # ConditionPrecedent → Party (who can waive)
     
@@ -172,9 +219,12 @@ class EdgeType(str, Enum):
     # Risk and liability relationships
     CAPPED_BY = "CAPPED_BY"  # Indemnity → Cap (liability cap)
     SUBJECT_TO = "SUBJECT_TO"  # Indemnity → Basket (subject to basket)
+    DISCLOSED_IN = "DISCLOSED_IN"  # Rep/Risk → Schedule/DisclosureItem
     
     # Participation relationships
     PARTY_TO = "PARTY_TO"  # Party/Person → Matter/Document
+    HAS_PARTY = "HAS_PARTY"  # Matter/Document → Party
+    HAS_ROLE = "HAS_ROLE"  # Matter/Document → PartyRole → Party
     WORKED_ON = "WORKED_ON"  # Person → Matter/Document
     AUTHORED = "AUTHORED"  # Person → Document
     CLAUSE_APPROVED_BY = "CLAUSE_APPROVED_BY"  # Clause → Person
@@ -257,6 +307,19 @@ class NodeProperties:
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
     updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
     metadata: Dict[str, Any] = field(default_factory=dict)
+    # Standardized attributes per Core Ontology
+    jurisdiction: Optional[str] = None  # Jurisdiction
+    governing_law: Optional[str] = None  # Governing law
+    effective_date: Optional[str] = None  # Effective date
+    time_period: Optional[str] = None  # Time period
+    currency: Optional[str] = None  # Currency
+    negotiability: Optional[str] = None  # "mandatory" / "preferred" / "fallback"
+    materiality_qualifier: Optional[str] = None  # "material" / "MAE" / "none"
+    scope: Optional[str] = None  # Entity scope: "group", "affiliates", "subsidiaries"
+    standard: Optional[str] = None  # "commercially reasonable efforts" / "best efforts" / "reasonable efforts"
+    confidence: Optional[float] = None  # Confidence score (0.0-1.0)
+    source_pointer: Optional[str] = None  # Provenance/source pointer
+    version: Optional[str] = None  # Version (doc version, clause version, policy version)
 
 
 @dataclass
@@ -373,6 +436,31 @@ class PartyNode:
     entity_type: str  # "individual", "corporation", "partnership", "llc"
     # Optional fields
     contact_info: Optional[Dict[str, str]] = None
+    # Base properties (with defaults)
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class PartyRoleNode:
+    """
+    PartyRole node properties (Buyer/Seller/Disclosing Party/Service Provider roles)
+    
+    The role a Party plays in a transaction, separate from the Party entity itself.
+    Hierarchy: Matter/Document → HAS_ROLE → PartyRole → Party
+    Relationship: PartyRole links to Party via party_id reference
+    """
+    # Required fields first
+    role_id: str
+    role_name: str  # "Buyer", "Seller", "Disclosing Party", "Service Provider", "Guarantor", etc.
+    # Optional fields
+    role_type: Optional[str] = None  # "buyer", "seller", "disclosing_party", "service_provider", "guarantor", "counterparty"
+    party_id: Optional[str] = None  # Reference to Party node (the actual entity)
+    matter_id: Optional[str] = None  # Which matter this role applies to
+    document_id: Optional[str] = None  # Which document this role is defined in
     # Base properties (with defaults)
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     tenant_id: str = "default"
@@ -585,6 +673,31 @@ class ObligationNode:
     performance_deadline: Optional[str] = None  # When it must be performed
     performance_condition: Optional[str] = None  # Conditions for performance
     obligation_type: Optional[str] = None  # "payment", "transfer", "delivery", etc.
+    # Base properties
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class RightNode:
+    """
+    Right node properties (who may do what, when)
+    
+    Permissive rights (who MAY do something), as opposed to Obligation (who MUST do something).
+    Relationship: Right → party_holder → Party
+    Relationship: Event → TRIGGERS → Right (event triggers the right)
+    """
+    # Required fields
+    right_id: str
+    description: str  # What may be done
+    # Optional fields
+    party_holder: Optional[str] = None  # Who holds the right (Party node reference)
+    right_type: Optional[str] = None  # "termination", "waiver", "consent", "approval", "option", "election"
+    exercise_condition: Optional[str] = None  # Conditions for exercising the right
+    exercise_deadline: Optional[str] = None  # When the right must be exercised by
     # Base properties
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     tenant_id: str = "default"
@@ -835,6 +948,213 @@ class WarrantyNode:
 
 
 @dataclass
+class ApprovalConsentNode:
+    """ApprovalConsent node properties (regulatory, third-party, board/shareholder approvals/consents)"""
+    # Required fields
+    approval_id: str
+    description: str
+    # Optional fields
+    approval_type: Optional[str] = None  # "regulatory", "third_party", "board", "shareholder", "government"
+    required_for: Optional[str] = None  # What it's required for (e.g., "Closing", "Transaction")
+    granting_party: Optional[str] = None  # Who grants the approval/consent
+    can_be_waived: Optional[bool] = None  # Whether approval can be waived
+    waived_by: Optional[str] = None  # Who can waive
+    approval_status: Optional[str] = None  # "pending", "granted", "denied", "waived"
+    # Base properties
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class EvidenceNode:
+    """Evidence node properties (email, attachment, data room doc, term sheet line, prior deal, user input)"""
+    # Required fields
+    evidence_id: str
+    evidence_type: str  # "email", "attachment", "data_room_doc", "term_sheet_line", "prior_deal", "user_input"
+    content: str  # Evidence content or reference
+    # Optional fields
+    source_document: Optional[str] = None  # Source document reference
+    source_clause: Optional[str] = None  # Source clause reference
+    extraction_method: Optional[str] = None  # "llm", "regex", "manual", "template"
+    confidence: Optional[float] = None  # Confidence score (0.0-1.0)
+    page_number: Optional[int] = None  # Page number if from document
+    evidence_span: Optional[str] = None  # Text span from document
+    # Base properties
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class RiskNode:
+    """
+    Risk node properties (litigation, IP, data, regulatory, tax, termination)
+    
+    The actual risk identified in the transaction.
+    Relationship: Risk → DISCLOSED_IN → DisclosureItem/Schedule
+    Relationship: RiskAllocation → allocates → Risk (via RISK_ALLOCATION mechanism)
+    """
+    # Required fields
+    risk_id: str
+    description: str
+    risk_type: str  # "litigation", "IP", "data", "regulatory", "tax", "termination", "environmental", "employment"
+    # Optional fields
+    severity: Optional[str] = None  # "high", "medium", "low", "critical"
+    mitigation: Optional[str] = None  # Mitigation strategy
+    disclosed_in_schedule: Optional[str] = None  # Which schedule this risk is disclosed in
+    # Base properties
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ThresholdNode:
+    """
+    Threshold node properties (cap, basket, materiality, time limits)
+    
+    Generic threshold concept from Core Ontology. 
+    CAP and BASKET (SPA module nodes) are specific instances of THRESHOLD.
+    Relationship: CAP/BASKET nodes should link to THRESHOLD via INSTANCE_OF or LIMITED_BY edges.
+    """
+    # Required fields
+    threshold_id: str
+    threshold_type: str  # "cap", "basket", "materiality", "time_limit", "de_minimis"
+    value: Optional[Any] = None  # Threshold value
+    # Optional fields
+    threshold_basis: Optional[str] = None  # Basis for threshold (e.g., "purchase_price", "deal_value")
+    threshold_unit: Optional[str] = None  # Unit (e.g., "percentage", "amount", "months", "currency")
+    applies_to: Optional[str] = None  # What this threshold applies to (e.g., "Indemnity", "Obligation")
+    # Base properties
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class DisclosureItemNode:
+    """
+    DisclosureItem node properties (items in disclosure schedules)
+    
+    Individual disclosure items within a disclosure schedule.
+    Hierarchy: Schedule → DISCLOSURE_SCHEDULES → DisclosureItem
+    Relationship: Rep/Risk → DISCLOSED_IN → DisclosureItem
+    """
+    # Required fields
+    disclosure_item_id: str
+    description: str
+    # Optional fields
+    schedule_reference: Optional[str] = None  # Reference to Schedule or DisclosureSchedules node
+    disclosure_schedules_id: Optional[str] = None  # Reference to DisclosureSchedules (SPA module) if applicable
+    category: Optional[str] = None  # Category of disclosure (e.g., "litigation", "contracts", "intellectual_property")
+    item_type: Optional[str] = None  # Type of item (e.g., "exception", "carve_out", "qualification")
+    # Base properties
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class PolicyDecisionNode:
+    """
+    PolicyDecision node properties (firm rule decision)
+    
+    Final decision outcome from policy evaluation.
+    Hierarchy: PolicyRule → EVALUATED_BY → PolicyEvaluation → RESULTS_IN → PolicyDecision/PolicyFlag
+    PolicyDecision is the outcome (approve/reject/override), PolicyEvaluation is the process.
+    """
+    # Required fields
+    decision_id: str
+    decision_type: str  # "approve", "reject", "override", "conditional_approval"
+    # Optional fields
+    rationale: Optional[str] = None  # Decision rationale
+    policy_rule_id: Optional[str] = None  # Reference to PolicyRule that was evaluated
+    policy_evaluation_id: Optional[str] = None  # Reference to PolicyEvaluation that produced this decision
+    decision_maker: Optional[str] = None  # Who made the decision (human/system)
+    # Base properties
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class PaymentNode:
+    """Payment node properties (explicit payment transactions)"""
+    # Required fields
+    payment_id: str
+    description: str  # Payment description
+    # Optional fields
+    amount: Optional[float] = None  # Payment amount
+    currency: Optional[str] = None  # Payment currency
+    payment_date: Optional[str] = None  # When payment is due/made
+    payment_method: Optional[str] = None  # "wire", "check", "escrow", "cash"
+    payer: Optional[str] = None  # Who makes the payment (Party reference)
+    payee: Optional[str] = None  # Who receives the payment (Party reference)
+    payment_timing: Optional[str] = None  # "closing", "post-closing", "installment"
+    # Base properties (with standard attributes)
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    # Standard attributes
+    jurisdiction: Optional[str] = None
+    governing_law: Optional[str] = None
+    effective_date: Optional[str] = None
+    time_period: Optional[str] = None
+    negotiability: Optional[str] = None
+    materiality_qualifier: Optional[str] = None
+    scope: Optional[str] = None
+    standard: Optional[str] = None
+    confidence: Optional[float] = None
+    source_pointer: Optional[str] = None
+    version: Optional[str] = None
+
+
+@dataclass
+class LawNode:
+    """Law node properties (governing law, statutes, regulations)"""
+    # Required fields
+    law_id: str
+    name: str  # Law name (e.g., "Delaware General Corporation Law")
+    # Optional fields
+    law_type: Optional[str] = None  # "statute", "regulation", "common_law", "case_law"
+    jurisdiction: Optional[str] = None  # Jurisdiction where law applies
+    citation: Optional[str] = None  # Legal citation
+    effective_date: Optional[str] = None  # When law became effective
+    description: Optional[str] = None  # Description of the law
+    # Base properties (with standard attributes)
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    tenant_id: str = "default"
+    created_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    # Standard attributes
+    governing_law: Optional[str] = None  # Self-reference or parent law
+    time_period: Optional[str] = None
+    negotiability: Optional[str] = None
+    materiality_qualifier: Optional[str] = None
+    scope: Optional[str] = None
+    standard: Optional[str] = None
+    confidence: Optional[float] = None
+    source_pointer: Optional[str] = None
+    version: Optional[str] = None
+
+
+@dataclass
 class IndemnityNode:
     """Indemnity node properties"""
     # Required fields
@@ -988,6 +1308,7 @@ ONTOLOGY_SCHEMA = {
         NodeType.DOCUMENT: DocumentNode,
         NodeType.CLAUSE: ClauseNode,
         NodeType.SCHEDULE: ScheduleNode,
+        NodeType.DISCLOSURE_ITEM: DisclosureItemNode,
         
         # Term and concept nodes
         NodeType.TERM: TermNode,
@@ -1004,10 +1325,12 @@ ONTOLOGY_SCHEMA = {
         # Obligation and performance nodes
         NodeType.OBLIGATION: ObligationNode,
         NodeType.OBLIGATION_SET: ObligationSetNode,
+        NodeType.RIGHT: RightNode,
         NodeType.COVENANT: CovenantNode,
         
         # Party and entity nodes
         NodeType.PARTY: PartyNode,
+        NodeType.PARTY_ROLE: PartyRoleNode,
         NodeType.PERSON: PersonNode,
         NodeType.ORGANIZATION: OrganizationNode,
         NodeType.LEGAL_ENTITY: LegalEntityNode,
@@ -1031,17 +1354,45 @@ ONTOLOGY_SCHEMA = {
         NodeType.POLICY: PolicyNode,
         NodeType.CONDITION: ConditionNode,
         NodeType.CONDITION_PRECEDENT: ConditionNode,  # Reuse ConditionNode
+        NodeType.APPROVAL_CONSENT: ApprovalConsentNode,
+        
+        # Evidence and provenance nodes
+        NodeType.EVIDENCE: EvidenceNode,
         
         # Risk and liability nodes
         NodeType.INDEMNITY: IndemnityNode,
         NodeType.WARRANTY: WarrantyNode,
+        NodeType.RISK: RiskNode,
         NodeType.RISK_ALLOCATION: ConceptNode,  # Use ConceptNode as fallback
+        
+        # Threshold and limitation nodes
+        NodeType.THRESHOLD: ThresholdNode,
+        # Note: CAP and BASKET are SPA-specific instances of THRESHOLD
+        # They use ThresholdNode schema but are kept as separate types for SPA extraction
+        NodeType.CAP: ThresholdNode,  # SPA-specific cap instance (threshold_type="cap")
+        NodeType.BASKET: ThresholdNode,  # SPA-specific basket instance (threshold_type="basket")
+        
+        # SPA Module nodes (specialized for Stock Purchase Agreements)
+        # These are registered elsewhere or use generic node schemas
         
         # Outcome and venue nodes
         NodeType.OUTCOME: OutcomeNode,
         NodeType.VENUE: VenueNode,
         NodeType.JURISDICTION: JurisdictionNode,
+        NodeType.LAW: LawNode,
         NodeType.INDUSTRY: IndustryNode,
+        
+        # Payment nodes
+        NodeType.PAYMENT: PaymentNode,
+        
+        # Clause Graph (Library Layer)
+        NodeType.CLAUSE_TEMPLATE: ClauseNode,  # Reuse ClauseNode structure
+        
+        # Policy Graph (Firm Layer)
+        NodeType.POLICY_RULE: PolicyNode,  # Reuse PolicyNode structure
+        NodeType.POLICY_DECISION: PolicyDecisionNode,
+        NodeType.POLICY_EVALUATION: PolicyNode,  # Reuse PolicyNode structure
+        NodeType.POLICY_FLAG: PolicyNode,  # Reuse PolicyNode structure
     },
     "edges": {
         # Structural relationships
@@ -1057,7 +1408,9 @@ ONTOLOGY_SCHEMA = {
         
         # Term and definition relationships
         EdgeType.DEFINED_IN: ReferencesEdge,  # DefinedTerm → Clause
+        EdgeType.CLAUSE_DEFINES_TERM: ReferencesEdge,  # Clause → DefinedTerm (alternative direction)
         EdgeType.REFERENCED_IN: ReferencesEdge,  # Term/Concept → Clause
+        EdgeType.TERM_REFERENCED_IN_CLAUSE: ReferencesEdge,  # Term/Concept → Clause (explicit naming)
         EdgeType.HAS_SYNONYM: RelatesToEdge,  # DefinedTerm → DefinedTerm
         EdgeType.BELONGS_TO_DOMAIN: RelatesToEdge,  # Term → Domain
         EdgeType.ANCHORS: RelatesToEdge,  # DefinedTerm → Node
@@ -1072,6 +1425,9 @@ ONTOLOGY_SCHEMA = {
         EdgeType.ALIGNS_WITH: AlignsWithEdge,
         EdgeType.VIOLATES: AlignsWithEdge,
         EdgeType.GOVERNED_BY: RelatesToEdge,
+        EdgeType.EVALUATED_BY: RelatesToEdge,  # Clause/Term → PolicyRule
+        EdgeType.RESULTS_IN: RelatesToEdge,  # Clause/Term → PolicyDecision/Flag
+        EdgeType.SELECTED_FROM: ReferencesEdge,  # Clause instance → ClauseTemplate
         
         # Economic and financial relationships
         EdgeType.INCLUDED_IN: DependsOnEdge,  # EconomicTerm → EconomicTerm
@@ -1086,6 +1442,7 @@ ONTOLOGY_SCHEMA = {
         EdgeType.BACKED_BY: RelatesToEdge,  # Obligation → Party (guarantor)
         EdgeType.GUARANTEES: RelatesToEdge,  # Party → ObligationSet
         EdgeType.SURVIVES_UNTIL: RelatesToEdge,  # Obligation/Warranty → TimingConcept
+        EdgeType.REP_CATEGORY_SURVIVES_UNTIL: RelatesToEdge,  # RepresentationWarranty → SurvivalPeriod
         EdgeType.DUE_AT: RelatesToEdge,  # Obligation → TimingConcept
         
         # Qualifier and limitation relationships
@@ -1104,6 +1461,8 @@ ONTOLOGY_SCHEMA = {
         
         # Event and condition relationships
         EdgeType.REQUIRED_FOR: DependsOnEdge,  # ConditionPrecedent → EventConcept
+        EdgeType.REQUIRES: DependsOnEdge,  # Obligation → Approval/Consent/Event
+        EdgeType.SATISFIED_BY: DependsOnEdge,  # ConditionPrecedent → Evidence/Approval/Event
         EdgeType.DEPENDS_ON: DependsOnEdge,  # ConditionPrecedent → Entity
         EdgeType.WAIVED_BY: RelatesToEdge,  # ConditionPrecedent → Party
         
@@ -1117,10 +1476,13 @@ ONTOLOGY_SCHEMA = {
         # Risk and liability relationships
         EdgeType.CAPPED_BY: RelatesToEdge,  # Indemnity → Cap
         EdgeType.SUBJECT_TO: RelatesToEdge,  # Indemnity → Basket
+        EdgeType.DISCLOSED_IN: RelatesToEdge,  # Rep/Risk → Schedule/DisclosureItem
         EdgeType.RELATES_TO: RelatesToEdge,  # Generic fallback
         
         # Participation relationships
         EdgeType.PARTY_TO: RelatesToEdge,  # Party → Matter/Document
+        EdgeType.HAS_PARTY: RelatesToEdge,  # Matter/Document → Party
+        EdgeType.HAS_ROLE: RelatesToEdge,  # Matter/Document → PartyRole → Party
         EdgeType.WORKED_ON: RelatesToEdge,  # Person → Matter/Document
         EdgeType.AUTHORED: RelatesToEdge,  # Person → Document
         EdgeType.CLAUSE_APPROVED_BY: RelatesToEdge,  # Clause → Person

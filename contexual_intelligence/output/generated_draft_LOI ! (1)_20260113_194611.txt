@@ -1,0 +1,417 @@
+# STOCK PURCHASE AGREEMENT
+
+This STOCK PURCHASE AGREEMENT (this “Agreement”) is made and entered into as of the date of execution by and between:
+
+- **Founders** (the “Seller”),
+- **Requisite Investors** (the “Buyer”),
+- and **The Company** (the “Target Company”).
+
+**Observer:** Tech Ventures observer.
+
+---
+
+## RECITALS
+
+WHEREAS, the Founders own shares of STOCK in The Company;
+
+WHEREAS, the Founders desire to sell, and the Requisite Investors desire to purchase, all of the issued and outstanding shares of STOCK in The Company, subject to the terms and conditions set forth herein;
+
+WHEREAS, the parties intend that the transfer of The Company shall be conducted outside of the ordinary course of business;
+
+WHEREAS, the parties desire to set forth their agreement with respect to the purchase and sale of such shares of STOCK;
+
+NOW, THEREFORE, in consideration of the mutual covenants and agreements contained herein, the parties agree as follows:
+
+---
+
+## 1. DEFINITIONS, CONSTRUCTION AND INTERPRETATION
+
+### 1.1 Definitions
+
+For purposes of this Agreement, the following terms shall have the meanings set forth below:
+
+- **"AccountingExpert"** means an expert from a reputable international accounting firm, that is not currently performing auditing or other services to any of the Parties or their Affiliates, either jointly appointed by the Parties or, failing agreement within ten (10) Business Days, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **"ApplicableLaw"** means the law applicable to this Agreement.
+
+- **"Business"** means the development and sale of the Products.
+
+- **"BusinessDay"** means a day other than a Saturday, Sunday or public holiday.
+
+- **"CarveOutCommittee"** means the joint committee established by the Parties to oversee and coordinate the Carve-Out, consisting of equal representatives appointed by Seller and Buyer.
+
+- **"CarveOutExpert"** means an expert in carve-out matters from a reputable international firm, jointly appointed by the Parties or, failing agreement, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **"CarveOutStepPlan"** means the detailed plan set forth in Schedule 8.1.1 identifying the actions required to effectuate the Carve-Out.
+
+- **"Closing Conditions"** means satisfactory completion of due diligence; negotiation and execution of definitive agreements.
+
+- **"Closing"** means as soon as possible following execution of this Summary of Terms (the "Closing").
+
+- **"Conversion"** means 1:1 upon the election of the holder, with mandatory automatic conversion of all.
+
+- **"Deemed Liquidation Event"** means a liquidation, winding up, merger, acquisition or sale, transfer of STOCK or other.
+
+- **"Directors"** means Voting and.
+
+- **"DisclosedInformation"** means the material made available in Schedule 1.1DI.
+
+- **"EffectiveTime"** means 12:01 am Closing Date.
+
+- **"Encumbrance"** means any encumbrance including mortgage, charge, pledge, lien.
+
+- **"FairlyDisclosed"** means having disclosed in writing in such a manner and with sufficient detail and in such context so that, on a review of the relevant documentation by the recipient together with its professional third party advisors, such recipient would be in a position to make a reasonable assessment of the nature, scope and consequences of the matter disclosed.
+
+- **"Knowledge"** means to the Seller's Knowledge, meaning the actual knowledge of the key members of the Seller's management team after reasonable inquiry.
+
+- **"Liquidation Preference"** means upon a Deemed Liquidation Event (as defined below), the holders of shares of.
+
+- **"LongStopDate"** means the date falling twelve (12) months after the Signing Date, or such later date as the Parties may agree in writing.
+
+- **"Option Pool Reserve"** means prior to the Closing, the Company shall have reserved such number of shares of.
+
+- **"OrdinaryCourseOfBusiness"** means ordinary course of business consistent with past practice.
+
+- **"Other Rights"** means the SERIES Seed PREFERRED will have customary rights associated with a venture.
+
+- **"SigningDate"** means the date of execution of this Agreement.
+
+- **"Security"** means SERIES Seed PREFERRED STOCK (the "SERIES Seed PREFERRED").
+
+- **"The Requisite Investors must consent to"** means (i) any amendment or waiver of any provision of the Company's.
+
+- **"Vesting Acceleration Percentage on Control Transfer"** means 12.11% of the unvested common shares shall vest if control of the Company is transferred.
+
+- **"Vesting Acceleration Percentage on Control Transfer and Termination"** means 9.8% of the unvested common shares shall vest in full if both (i) control of the Company is transferred and (ii) such Founder's employment is terminated without cause or such Founder terminates his employment for good reason within 12 months thereafter.
+
+- **"Founder Vesting"** means the common shares held by each of the Founders shall vest as follows: 16.15% will vest upon Closing, and the remainder will vest monthly over the following 48 months.
+
+---
+
+## 2. PURCHASE AND SALE
+
+### 2.1 Sale and Transfer of Shares
+
+Subject to the terms and conditions of this Agreement, the Founders hereby agree to sell, assign, transfer, convey and deliver to the Requisite Investors, and the Requisite Investors agree to purchase from the Founders, all of the issued and outstanding shares of STOCK in The Company (the “Shares”).
+
+The Shares are transferred outside of the ordinary course of business.
+
+### 2.2 Repurchase Option on Unvested Shares
+
+The Company shall have a repurchase option on unvested shares of each Founder at cost in the event of any termination or resignation of such Founder. Repurchases from an employee or consultant upon termination of services at no greater than cost are excepted.
+
+### 2.3 Consent Requirements
+
+The following actions shall require the consent of the Requisite Investors and/or the Tech Ventures observer as applicable:
+
+- Any amendment or waiver of any provision of the Company's Amended and Restated Certificate of Incorporation or bylaws adversely affecting rights of any SERIES of PREFERRED STOCK.
+
+- Any creation or issuance of any senior or pari passu security.
+
+- Any increase or decrease to the authorized number of shares of STOCK.
+
+- Any increase or decrease to the authorized size of the Board.
+
+- Any redemption or repurchase of any shares class of STOCK, except repurchases from an employee or consultant upon termination of services at no greater than cost.
+
+- Any exclusive license, lease, sale, distribution or other disposition of its products or intellectual property outside of the ordinary course of business.
+
+- Any Deemed Liquidation Event.
+
+- Any changes to the equity or cash compensation of the Founders require consent of the Tech Ventures observer.
+
+- Consent of the Tech Ventures observer is required to enter into any transaction with any director or officer of the Company outside of the ordinary course of business.
+
+---
+
+## 3. PURCHASE PRICE AND PAYMENT
+
+### 3.1 Purchase Price
+
+The purchase price for the Shares shall be [to be determined].
+
+### 3.2 Payment Terms
+
+Payment of the purchase price shall be made by wire transfer of immediately available funds to an account designated by the Founders at or prior to Closing, unless otherwise agreed in writing by the parties.
+
+### 3.3 Purchase Price Adjustments
+
+[To be determined]
+
+### 3.4 Performance Thresholds and Deferred Consideration
+
+[To be determined]
+
+---
+
+## 4. CONDITIONS PRECEDENT
+
+The obligations of the parties to consummate the transactions contemplated by this Agreement are subject to the satisfaction or waiver of the following conditions precedent:
+
+1. Satisfactory completion of due diligence by the Requisite Investors.
+
+2. Negotiation and execution of definitive agreements, including this Agreement.
+
+3. Receipt of all necessary consents and approvals, including but not limited to:
+
+   - Consent of the Requisite Investors for any amendment or waiver of any provision of the Company's Restated Certificate or bylaws adversely affecting rights of any SERIES of PREFERRED STOCK.
+
+   - Consent of the Requisite Investors for any creation or issuance of any senior or pari passu security.
+
+   - Consent of the Requisite Investors for any increase or decrease to the authorized number of shares of STOCK.
+
+   - Consent of the Requisite Investors for any increase or decrease to the authorized size of the Board.
+
+   - Consent of the Requisite Investors for any redemption or repurchase of any shares class of STOCK (except repurchases from an employee or consultant upon termination of services at no greater than cost).
+
+   - Consent of the Requisite Investors for any Deemed Liquidation Event.
+
+   - Consent of the Requisite Investors for any exclusive license, lease, sale, distribution or other disposition of products or intellectual property outside the ordinary course of business.
+
+   - Consent of the Tech Ventures observer for any changes to the equity or cash compensation of the Founders.
+
+   - Consent of the Tech Ventures observer to enter into any transaction with any director or officer of the Company outside of the ordinary course of business.
+
+---
+
+## 5. CLOSING
+
+### 5.1 Closing Date and Place
+
+The Closing shall take place at such time and place as the parties may agree, but in any event as soon as practicable following satisfaction or waiver of all conditions precedent.
+
+### 5.2 Deliveries at Closing
+
+At the Closing, the Founders shall deliver to the Requisite Investors:
+
+- Certificates representing the Shares, duly endorsed or accompanied by stock powers duly executed in blank.
+
+- Resignations or releases of any directors or officers as agreed.
+
+- Such other documents as may be reasonably required to effectuate the transfer of the Shares.
+
+At the Closing, the Requisite Investors shall deliver to the Founders:
+
+- The purchase price in accordance with Section 3.
+
+---
+
+## 6. REPRESENTATIONS AND WARRANTIES
+
+### 6.1 Representations and Warranties of the Founders
+
+The Founders represent and warrant to the Requisite Investors that:
+
+1. They are the sole legal and beneficial owners of the Shares, free and clear of any Encumbrances.
+
+2. The Shares have been duly authorized and validly issued and are fully paid and non-assessable.
+
+3. The execution and delivery of this Agreement and the consummation of the transactions contemplated hereby have been duly authorized.
+
+4. The Founders have full power and authority to enter into this Agreement and to perform their obligations hereunder.
+
+5. To the Founders’ Knowledge, the Company is transferred outside of the ordinary course of business.
+
+6. The Founders have disclosed all material information in the DisclosedInformation.
+
+### 6.2 Representations and Warranties of the Requisite Investors
+
+The Requisite Investors represent and warrant to the Founders that:
+
+1. They have full power and authority to enter into this Agreement and to perform their obligations hereunder.
+
+2. The execution and delivery of this Agreement and the consummation of the transactions contemplated hereby have been duly authorized.
+
+---
+
+## 7. COVENANTS
+
+### 7.1 Conduct of Business Prior to Closing
+
+The Founders covenant that, between the date hereof and the Closing, the Company shall conduct its business only in the ordinary course consistent with past practice and shall not take any action outside of the ordinary course of business without the prior written consent of the Requisite Investors and, where applicable, the Tech Ventures observer.
+
+### 7.2 Founder Vesting
+
+The common shares held by each of the Founders shall vest as follows:
+
+- 16.15% will vest upon Closing.
+
+- The remainder will vest monthly over the following 48 months.
+
+- In the event of a transfer of control of the Company, 12.11% of the unvested common shares shall vest.
+
+- If both (i) control of the Company is transferred and (ii) such Founder's employment is terminated without cause or such Founder terminates his employment for good reason within 12 months thereafter, 9.8% of the unvested common shares shall vest in full.
+
+### 7.3 Consent Requirements for Corporate Actions
+
+The Founders covenant that they shall not, without the prior written consent of the Requisite Investors and, where applicable, the Tech Ventures observer:
+
+- Amend or waive any provision of the Company's Amended and Restated Certificate of Incorporation or bylaws adversely affecting rights of any SERIES of PREFERRED STOCK.
+
+- Create or issue any senior or pari passu security.
+
+- Increase or decrease the authorized number of shares of STOCK.
+
+- Increase or decrease the authorized size of the Board.
+
+- Redeem or repurchase any shares class of STOCK, except repurchases from an employee or consultant upon termination of services at no greater than cost.
+
+- Enter into any exclusive license, lease, sale, distribution or other disposition of products or intellectual property outside of the ordinary course of business.
+
+- Declare or pay any dividends on any class of STOCK.
+
+- Change the equity or cash compensation of the Founders.
+
+- Enter into any transaction with any director or officer of the Company outside of the ordinary course of business.
+
+### 7.4 Confidentiality
+
+The parties agree to keep confidential all information relating to the negotiation and execution of this Agreement and the transactions contemplated hereby, except as required by law or agreed in writing.
+
+---
+
+## 8. CONDITIONS PRECEDENT
+
+The obligations of the parties to consummate the transactions contemplated by this Agreement are subject to the satisfaction or waiver of the following conditions precedent:
+
+1. Satisfactory completion of due diligence by the Requisite Investors.
+
+2. Negotiation and execution of definitive agreements, including this Agreement.
+
+3. Receipt of all necessary consents and approvals as set forth in Section 4.
+
+---
+
+## 9. TAX MATTERS
+
+### 9.1 Tax Covenant
+
+The Founders shall be responsible for all pre-Closing tax liabilities of The Company and any Actual Tax Liabilities arising from carve-out actions.
+
+### 9.2 Tax Returns and Cooperation
+
+The Founders shall prepare and file all tax returns for periods ending on or before the Closing Date. The Requisite Investors shall prepare and file all tax returns for periods after the Closing Date. Both parties agree to cooperate and provide information reasonably requested by the other party in connection with tax matters.
+
+### 9.3 Tax Refunds
+
+[To be determined]
+
+---
+
+## 10. INDEMNIFICATION
+
+### 10.1 Indemnification by the Founders
+
+The Founders shall indemnify and hold harmless the Requisite Investors and The Company from and against any and all Losses arising out of or resulting from:
+
+- Any breach of any representation, warranty, covenant or agreement made by the Founders in this Agreement.
+
+- Any pre-Closing tax liabilities.
+
+- Any liabilities or obligations of The Company arising prior to the Closing.
+
+### 10.2 Indemnification Cap
+
+The indemnification cap shall be [to be determined].
+
+### 10.3 Basket Threshold
+
+The basket threshold shall be [to be determined].
+
+### 10.4 Survival Periods
+
+- General warranties shall survive for [to be determined] months.
+
+- Fundamental warranties shall survive for [to be determined] months.
+
+### 10.5 Escrow
+
+[To be determined]
+
+### 10.6 De Minimis Threshold
+
+[To be determined]
+
+### 10.7 Notice and Claims Procedures
+
+The Requisite Investors shall notify the Founders promptly in writing of any claim for indemnification. The parties shall cooperate in the defense and settlement of any such claims.
+
+---
+
+## 11. GENERAL PROVISIONS
+
+### 11.1 Entire Agreement
+
+This Agreement, including all schedules and exhibits hereto, constitutes the entire agreement between the parties with respect to the subject matter hereof and supersedes all prior agreements and understandings.
+
+### 11.2 Amendments
+
+No amendment or modification of this Agreement shall be valid unless in writing and signed by all parties.
+
+### 11.3 Assignment
+
+Neither party may assign its rights or obligations under this Agreement without the prior written consent of the other party, except to an affiliate or successor entity.
+
+### 11.4 Notices
+
+All notices under this Agreement shall be in writing and shall be deemed given when delivered personally, sent by confirmed facsimile or email, or three (3) Business Days after being sent by registered or certified mail, postage prepaid, to the addresses set forth below or such other address as a party may designate by notice.
+
+### 11.5 Severability
+
+If any provision of this Agreement is held to be invalid or unenforceable, the remaining provisions shall continue in full force and effect.
+
+### 11.6 Governing Language
+
+This Agreement is executed in the English language, which shall be controlling in all respects.
+
+---
+
+## 12. GOVERNING LAW AND DISPUTE RESOLUTION
+
+### 12.1 Governing Law
+
+This Agreement shall be governed by and construed in accordance with the laws of [to be determined].
+
+### 12.2 Dispute Resolution
+
+Any dispute arising out of or in connection with this Agreement shall be finally resolved by arbitration in Stockholm under the rules of the Stockholm Chamber of Commerce Arbitration Institute by one or more arbitrators appointed in accordance with such rules.
+
+---
+
+## SIGNATURES
+
+IN WITNESS WHEREOF, the parties hereto have executed this Stock Purchase Agreement as of the date first written above.
+
+---
+
+**Founders**
+
+By: ___________________________  
+Name:  
+Title:  
+
+---
+
+**Requisite Investors**
+
+By: ___________________________  
+Name:  
+Title:  
+
+---
+
+**The Company**
+
+By: ___________________________  
+Name:  
+Title:  
+
+---
+
+**Tech Ventures Observer**
+
+By: ___________________________  
+Name:  
+Title:  
+
+---

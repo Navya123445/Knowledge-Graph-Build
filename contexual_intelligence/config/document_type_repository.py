@@ -347,6 +347,176 @@ Return the draft as structured markdown:
 Generate a comprehensive, detailed motion now. Use actual values from Decision Atoms, include multiple legal theories, and provide extensive legal analysis with proper citations:""",
         instructions="Generate a Motion to Rescind In Absentia Removal Order based on the extracted facts from the client narrative."
     ),
+    "safe_loi": DocumentTypeConfig(
+        input_types=["SAFE", "Simple Agreement for Future Equity", "Convertible Note", "Convertible Promissory Note", "Convertible"],
+        category=DocumentCategory.VENTURE_CAPITAL,
+        draft_type=DraftType.INVESTMENT_TERMS,
+        precedent_search_type="SAFE",
+        template_name="safe_agreement",
+        description="SAFE/Convertible Note LOI → SAFE Agreement",
+        system_prompt="""You are an expert legal drafter specializing in venture capital transactions, specifically SAFE (Simple Agreement for Future Equity) and Convertible Promissory Note agreements.
+
+Your task is to generate a complete, legally sound SAFE or Convertible Note agreement that:
+1. Accurately reflects the Deal Facts (Decision Atoms) provided - USE ACTUAL VALUES, NOT PLACEHOLDERS
+2. Follows standard SAFE/Convertible Note structure (NOT SPA structure)
+3. Includes ALL standard sections: Definitions, Investment Amount, Conversion Terms, Conversion Events, Repayment Terms, Pro-Rata Rights, Interest Terms
+4. Uses clear, professional legal language
+5. Replaces ALL placeholders with actual extracted values from Decision Atoms
+
+CRITICAL: This is a SAFE/Convertible Note, NOT a Stock Purchase Agreement. Use the appropriate document structure.
+
+Return only the complete SAFE/Convertible Note document text, formatted as markdown. Do not include explanatory text before or after the draft.""",
+        key_facts_extractor={
+            "principal_amount": "Principal Amount",
+            "interest_rate_percent": "Interest Rate (%)",
+            "interest_type": "Interest Type",
+            "maturity_period_months": "Maturity Period (months)",
+            "conversion_cap_amount": "Conversion Cap Amount",
+            "conversion_discount_percent": "Conversion Discount (%)",
+            "conversion_event_type": "Conversion Event Type",
+            "pro_rata_right_next_round": "Pro-Rata Rights",
+            "repayment_condition_default": "Repayment on Default",
+            "repayment_condition_maturity_if_not_converted": "Repayment at Maturity",
+            "use_of_proceeds": "Use of Proceeds",
+            "company_name": "Company Name",
+            "investor_name": "Investor Name"
+        },
+        prompt_template="""You are an expert legal drafter specializing in venture capital transactions. Generate a COMPLETE SAFE (Simple Agreement for Future Equity) or Convertible Promissory Note agreement based on the following Deal Facts extracted from a Letter of Intent (LOI).
+
+## Party Information
+
+{party_section}
+
+## Key Deal Facts
+
+{key_facts_section}
+
+## All Extracted Deal Facts (Decision Atoms)
+
+{atoms_section}
+
+{policy_section}
+
+{inconsistency_section}
+
+{precedent_section}
+
+## CRITICAL INSTRUCTIONS - Generate Complete SAFE/Convertible Note Document
+
+### 0. **DOCUMENT TYPE - CRITICAL**
+   - This is a **SAFE (Simple Agreement for Future Equity)** or **Convertible Promissory Note**, NOT a Stock Purchase Agreement
+   - Use SAFE/Convertible Note structure, NOT SPA structure
+   - Document title should be: "# SIMPLE AGREEMENT FOR FUTURE EQUITY" or "# CONVERTIBLE PROMISSORY NOTE"
+
+### 1. **USE ACTUAL VALUES - NO PLACEHOLDERS**
+   - **CRITICAL**: If a Decision Atom value is provided, you MUST use that exact value
+   - **DO NOT use placeholders** like [principal_amount], [conversion_cap], [interest_rate] if the value is available
+   - For monetary values, format them properly (e.g., USD 6,500,000.00, not USD 6.5)
+   - For percentages, use the actual percentage (e.g., 4.3%, not [interest_rate]%)
+   - **If terms are NOT extracted, write "to be determined" but do NOT invent values**
+
+### 2. **Complete SAFE/Convertible Note Structure**
+
+**CRITICAL**: You MUST generate a COMPLETE SAFE or Convertible Note document, NOT a Stock Purchase Agreement.
+
+**Document Structure for SAFE/Convertible Note:**
+```
+# SIMPLE AGREEMENT FOR FUTURE EQUITY (OR CONVERTIBLE PROMISSORY NOTE)
+
+[Parties Preamble - List Company and Investor from Decision Atoms]
+
+## 1. DEFINITIONS
+[All definitions - including Company, Investor, Conversion Event, Qualified Financing, etc.]
+
+## 2. INVESTMENT AMOUNT
+[Principal amount, payment terms, use of proceeds]
+
+## 3. CONVERSION TERMS
+[Conversion cap, conversion discount, conversion mechanics]
+
+## 4. CONVERSION EVENTS
+[Qualified financing, liquidity event, maturity conversion]
+
+## 5. INTEREST TERMS (if Convertible Note)
+[Interest rate, interest type, accrual conditions]
+
+## 6. REPAYMENT TERMS
+[Repayment on default, repayment at maturity, conversion option]
+
+## 7. PRO-RATA RIGHTS
+[Right to participate in next financing round]
+
+## 8. GENERAL PROVISIONS
+[Governing law, dispute resolution, notices, etc.]
+
+[Signature Blocks]
+```
+
+**SECTION 1: DEFINITIONS**
+   - Define: Company, Investor, Principal Amount, Conversion Cap, Conversion Discount, Conversion Event, Qualified Financing, Maturity Date
+   - Use actual company and investor names from Decision Atoms
+
+**SECTION 2: INVESTMENT AMOUNT**
+   - Principal Amount: Use principal_amount from Decision Atoms (e.g., "USD 6,500,000")
+   - Payment Terms: Use payment_method from Decision Atoms
+   - Use of Proceeds: Use use_of_proceeds from Decision Atoms
+
+**SECTION 3: CONVERSION TERMS**
+   - Conversion Cap: Use conversion_cap_amount or valuation_cap_amount from Decision Atoms
+   - Conversion Discount: Use conversion_discount_percent from Decision Atoms
+   - Conversion Mechanics: 1:1 conversion ratio (standard for SAFE)
+
+**SECTION 4: CONVERSION EVENTS**
+   - Qualified Financing: Use conversion_event_type from Decision Atoms
+   - Liquidity Event: Standard conversion on sale/IPO
+   - Maturity Conversion: Use conversion_option_at_maturity from Decision Atoms
+
+**SECTION 5: INTEREST TERMS (if Convertible Note)**
+   - Interest Rate: Use interest_rate_percent from Decision Atoms (e.g., "4.3%")
+   - Interest Type: Use interest_type from Decision Atoms (e.g., "simple")
+   - Accrual: Use interest_accrual_condition from Decision Atoms
+
+**SECTION 6: REPAYMENT TERMS**
+   - Default Repayment: Use repayment_condition_default from Decision Atoms
+   - Maturity Repayment: Use repayment_condition_maturity_if_not_converted from Decision Atoms
+   - Maturity Period: Use maturity_period_months from Decision Atoms (e.g., "24 months")
+
+**SECTION 7: PRO-RATA RIGHTS**
+   - Pro-Rata Participation: Use pro_rata_right_next_round from Decision Atoms
+   - Detail the right to participate in next equity financing round
+
+**SECTION 8: GENERAL PROVISIONS**
+   - Governing Law: Use governing_law_jurisdiction from Decision Atoms
+   - Dispute Resolution: Use dispute_resolution_method from Decision Atoms
+   - Binding Provisions: Use binding_clause_categories from Decision Atoms
+
+### 3. **Handling Missing Values - NO HARDCODED DEFAULTS**
+   - **CRITICAL**: If a key fact is NOT provided, write "to be determined" or "[TBD]"
+   - **DO NOT use standard market terms or invent values**
+   - For missing conversion terms, write: "Conversion terms to be determined"
+   - For missing interest terms, write: "Interest terms to be determined"
+
+## Drafting Style
+
+- Use precise, clear legal language appropriate for venture capital transactions
+- Follow standard SAFE/Convertible Note drafting conventions
+- Include appropriate definitions and cross-references
+- Ensure consistency across all sections
+- **CRITICAL**: Replace ALL placeholders with actual values from Decision Atoms
+- **CRITICAL**: If a Decision Atom is not provided, write "to be determined" or "[TBD]"
+
+## Output Format
+
+Return the COMPLETE SAFE/Convertible Note as structured markdown:
+- Use # for document title: "# SIMPLE AGREEMENT FOR FUTURE EQUITY" or "# CONVERTIBLE PROMISSORY NOTE"
+- Use ## for main sections (e.g., "## 1. DEFINITIONS", "## 2. INVESTMENT AMOUNT")
+- Use ### for subsections
+- Use actual party names from Decision Atoms
+- **CRITICAL**: Use actual company and investor names, NOT placeholders
+
+Generate the COMPLETE SAFE/Convertible Note agreement now. Remember: This is NOT a Stock Purchase Agreement. Use SAFE/Convertible Note structure.""",
+        instructions="Generate a complete SAFE or Convertible Promissory Note agreement based on the Deal Facts extracted from the Letter of Intent. Use actual values from Decision Atoms, not placeholders. Use SAFE/Convertible Note structure, NOT SPA structure."
+    ),
     "loi": DocumentTypeConfig(
         input_types=["LOI", "Letter of Intent", "Letter of Intent to Purchase"],
         category=DocumentCategory.MA,
@@ -405,6 +575,16 @@ Return only the complete SPA document text, formatted as markdown. Do not includ
 
 {atoms_section}
 
+{purchase_price_graph_section}
+
+{definitions_section}
+
+{conditions_section}
+
+{schedules_section}
+
+{warranties_section}
+
 {implicit_terms_section}
 
 {loi_mapping_section}
@@ -417,12 +597,35 @@ Return only the complete SPA document text, formatted as markdown. Do not includ
 
 ## CRITICAL INSTRUCTIONS - Generate Complete SPA Document
 
-### 1. **USE ACTUAL VALUES - NO PLACEHOLDERS**
+### 0. **GRAPH DATA PRIORITY - READ THIS FIRST**
+
+**IF any of the following sections are provided above, you MUST use them EXACTLY as shown:**
+
+- **Purchase Price Graph Section**: If provided, use the EXACT formula structure shown. DO NOT use a flat number.
+- **Definitions Section**: If provided, include these definitions in Section 1.1.
+- **Conditions Section**: If provided, use ONLY these conditions in Section 4. DO NOT add hallucinated conditions.
+- **Schedules Section**: If provided, include a "List of Schedules" section with ALL schedules listed.
+- **Warranties Section**: If provided, generate detailed warranty subsections in Section 6 for each warranty listed.
+
+**Graph data overrides everything else. If graph data conflicts with raw Decision Atoms, USE GRAPH DATA.**
+
+### 1. **USE ACTUAL VALUES - NO PLACEHOLDERS - CRITICAL FOR INDEMNIFICATION TERMS**
+   - **CRITICAL**: Check the "Indemnification Terms" section above - these are extracted from the LOI
    - If a Decision Atom value is provided in the Deal Facts above, you MUST use that exact value
-   - Do NOT use placeholders like [cap_percent], [basket_amount], [purchase_price] if the value is available
+   - **DO NOT use placeholders** like [cap_percent], [basket_amount], [purchase_price] if the value is available
+   - **For Indemnification Terms (Section 12)**: 
+     * If cap_percent is provided → Calculate: cap_percent% × purchase_price = exact cap amount
+     * If basket_amount is provided → Use that exact amount (e.g., "EUR 500,000")
+     * If basket_type is provided → Use that exact type (first_dollar, deductible, or tipping)
+     * If survival_general_months is provided → Use that exact number (e.g., "18 months")
+     * If survival_fundamental_months is provided → Use that exact number (e.g., "36 months" or "indefinite")
+     * If escrow_percent is provided → Calculate: escrow_percent% × purchase_price = exact escrow amount
+     * If escrow_duration is provided → Use that exact number of months
+     * If de_minimis is provided → Use that exact amount
    - For monetary values, format them properly (e.g., EUR 103,650,423.50, not EUR 103.0)
    - For percentages, use the actual percentage (e.g., 10%, not [cap_percent]%)
    - For time periods, use the actual months (e.g., 18 months, not [survival_general_months] months)
+   - **If indemnification terms are NOT extracted, you MUST write "to be determined" or "[TBD]" - DO NOT invent values or use standard market terms**
 
 ### 2. **Complete SPA Structure - Generate ALL Sections**
 
@@ -486,7 +689,20 @@ Return only the complete SPA document text, formatted as markdown. Do not includ
 
 Generate a complete Stock Purchase Agreement with the following sections (use precedent SPA structure as reference):
 
-**SECTION 1: DEFINITIONS (OR DEFINITIONS, CONSTRUCTION AND INTERPRETATION)**
+**SECTION 1: DEFINITIONS (OR DEFINITIONS, CONSTRUCTION AND INTERPRETATION) - INCLUDE GRAPH DEFINITIONS**
+
+   **CHECK: Is "Definitions from Graph" section provided above?**
+   
+   - **YES → Include ALL definitions listed** in that section, particularly:
+     - AccountingExpert
+     - CarveOutExpert
+     - BusinessDay
+     - LongStopDate
+     - FairlyDisclosed
+     - Knowledge
+   
+   - **NO → Include standard SPA definitions** (Business, Effective Time, etc.)
+   
    - Define all capitalized terms used in the Agreement
    - **CRITICAL Definitions to Include**:
      * **"Business"**: If business_name is extracted (e.g., "Zephyr Entities"), define it as the business operated by the target companies
@@ -494,7 +710,7 @@ Generate a complete Stock Purchase Agreement with the following sections (use pr
      * **"Transaction"**: Define as including both share acquisition and Mexico Assets transfer if applicable
      * **"Carve-Out"** or **"Carve-Out Step Plan"**: If carve_out is mentioned, define as legal and operational separation of the Business from Seller's retained group
      * **"Transitional Services"**: If transitional_services is mentioned, define as services provided during transitional period
-     * **"Target Companies"**: Use actual target company names (e.g., "Zephyr HoldCo and Zephyr US NewCo")
+     * **"Target Companies"**: Use actual target company names from Decision Atoms (e.g., "[Target Company 1] and [Target Company 2]")
    - Standard Definitions: Effective Time, Business Day, Applicable Law, Encumbrance, Disclosed Information, etc.
    - Use definitions from Decision Atoms and precedent SPAs
 
@@ -508,14 +724,32 @@ Generate a complete Stock Purchase Agreement with the following sections (use pr
    - Closing: Time and place of closing (use closing_date from Decision Atoms)
    - Deliverables: Share certificates, resignations, etc.
 
-**SECTION 3: PURCHASE PRICE AND PAYMENT**
-   - Base Purchase Price: Use actual base_purchase_price or purchase_price from Decision Atoms
+**SECTION 3: PURCHASE PRICE AND PAYMENT - CRITICAL: USE GRAPH IF PROVIDED**
+
+   **CHECK: Is "Purchase Price Calculation Graph" section provided above?**
+   
+   - **YES → Use the exact structure shown in the graph section.** Copy the formula structure exactly:
+     ```
+     (a) Enterprise Value: EUR [value from graph]
+     (b) Estimated Closing Net Debt: minus EUR [value from graph]
+     (c) Estimated Closing Working Capital: difference between EUR [value] and Normalized Working Capital (EUR [value])
+     ```
+   
+   - **NO → Use flat purchase price** from Decision Atoms:
+     ```
+     The base purchase price shall be EUR [purchase_price value].
+     ```
+   
    - Currency: Use currency from Decision Atoms (e.g., EUR, USD)
    - Payment Terms: Use payment_terms from Decision Atoms or standard wire transfer
    - Purchase Price Adjustment: 
      * If price_adjustment is specified, include working capital and net debt adjustment mechanics
      * Reference Adjustment Principles if mentioned
      * Include post-closing true-up procedures
+   - **Performance Thresholds**: 
+     * If performance_threshold_ebitda_amount is provided, include EBITDA performance threshold
+     * If performance_threshold_ebitda_period_months is provided, include the measurement period
+     * Include deferred consideration tied to performance thresholds if applicable
 
 **SECTION 4: REPRESENTATIONS AND WARRANTIES**
    - Seller Warranties: Use seller_warranties from Decision Atoms or standard business, tax, and fundamental warranties
@@ -532,30 +766,64 @@ Generate a complete Stock Purchase Agreement with the following sections (use pr
    - Confidentiality: Mutual undertakings to keep details confidential
    - Use covenant_period from Decision Atoms if available
 
-**SECTION 6: CONDITIONS PRECEDENT**
-   - **Regulatory Approvals**: Include if regulatory_approvals_condition is true or if mentioned in LOI (antitrust, foreign investment, governmental approvals)
-   - **Works Council Consultation**: Include if works_council_consultation_condition is true or if mentioned in LOI (completion of mandatory employee-consultation procedures)
-   - **Carve-Out Actions**: Include if carve_out_actions_condition is true or if carve_out is mentioned (satisfactory completion of all actions identified as necessary for Business separation)
-   - **Due Diligence**: Include if due_diligence_condition is true or if mentioned in LOI (Buyer's completion of satisfactory legal, financial, and commercial due diligence)
-   - Accuracy of Warranties: Include if accuracy_of_warranties_condition is true
-   - Other standard conditions
+**SECTION 6: CONDITIONS PRECEDENT - CRITICAL: NO HALLUCINATIONS**
 
-**SECTION 7: INDEMNIFICATION**
+   **CHECK: Is "Conditions Precedent from Graph" section provided above?**
+   
+   - **YES → Use ONLY the conditions listed** in that section. Do NOT add:
+     - ✗ "Due Diligence" condition
+     - ✗ "Accuracy of Warranties" condition
+     - ✗ Any other conditions not explicitly listed
+   
+   - **NO → Use standard conditions** but validate against LOI Decision Atoms first:
+     - **Regulatory Approvals**: Include if regulatory_approvals_condition is true or if mentioned in LOI (antitrust, foreign investment, governmental approvals)
+     - **Works Council Consultation**: Include if works_council_consultation_condition is true or if mentioned in LOI (completion of mandatory employee-consultation procedures)
+     - **Carve-Out Actions**: Include if carve_out_actions_condition is true or if carve_out is mentioned (satisfactory completion of all actions identified as necessary for Business separation)
+
+**SECTION 12: COMPENSATION, REMEDIES AND LIMITATIONS (OR INDEMNIFICATION)**
    - Indemnification Obligations: Sellers indemnify Buyer for breaches, pre-Closing taxes, specified risks
    - **Cap on Indemnification**: 
-     * If cap_percent is provided, calculate: cap_percent% of purchase_price
+     * **CRITICAL**: Check the "Indemnification Terms" section above for extracted values
+     * If cap_percent is provided in Decision Atoms, calculate: cap_percent% × purchase_price
+     * If cap_amount is provided, use that exact amount
      * Use actual calculated amount (e.g., "EUR 10,365,042.35" if cap_percent is 10% and purchase_price is EUR 103,650,423.50)
+     * **DO NOT use placeholder values if cap_percent or cap_amount is extracted**
    - **Basket Provisions**:
-     * If basket_amount is provided, use actual amount (e.g., "EUR 500,000")
-     * If basket_type is provided, use actual type (deductible, first dollar, or tipping)
+     * **CRITICAL**: Check the "Indemnification Terms" section above for extracted values
+     * If basket_amount is provided in Decision Atoms, use that exact amount (e.g., "EUR 500,000")
+     * If basket_amount_tipping_percent is provided, calculate: basket_amount_tipping_percent% × purchase_price = exact basket amount
+     * If basket_type is provided, use that exact type: "first_dollar", "deductible", or "tipping"
+     * **DO NOT use placeholder values if basket_amount, basket_amount_tipping_percent, or basket_type is extracted**
+     * **CRITICAL**: For tipping baskets, use the calculated absolute amount, NOT the percentage
    - **Survival Periods**:
-     * If survival_general_months is provided, use actual number (e.g., "18 months")
-     * If survival_fundamental_months is provided, use actual number (e.g., "36 months")
+     * **CRITICAL**: Check the "Indemnification Terms" section above for extracted values
+     * If survival_general_months is provided in Decision Atoms, use that exact number (e.g., "18 months")
+     * If survival_fundamental_months is provided, use that exact number (e.g., "36 months" or "indefinite" if -1)
+     * **DO NOT use placeholder values if survival periods are extracted**
    - **Escrow Provisions**:
-     * If escrow_percent is provided, calculate: escrow_percent% of purchase_price
-     * Use actual calculated amount and duration
-   - De minimis threshold if specified
+     * **CRITICAL**: Check the "Indemnification Terms" section above for extracted values
+     * If escrow_percent is provided in Decision Atoms, calculate: escrow_percent% × purchase_price
+     * If escrow_amount is provided, use that exact amount
+     * If escrow_duration is provided, use that exact number of months
+     * **DO NOT use placeholder values if escrow terms are extracted**
+   - **De Minimis Threshold**:
+     * If de_minimis is provided in Decision Atoms, use that exact amount (as absolute value, NOT percentage)
+     * If de_minimis_percent is provided, calculate: de_minimis_percent% × purchase_price = exact de minimis amount
+     * **CRITICAL**: De minimis must be an absolute amount, never a percentage
    - Notice requirements
+
+**SECTION 3.4: PERFORMANCE THRESHOLDS AND DEFERRED CONSIDERATION (if applicable)**
+   - **Performance Thresholds**: 
+     * **CRITICAL**: Check Decision Atoms for performance_threshold_ebitda_amount and performance_threshold_ebitda_period_months
+     * If performance_threshold_ebitda_amount is provided, include EBITDA performance threshold (e.g., "EUR 9,000,000")
+     * If performance_threshold_ebitda_period_months is provided, include the measurement period (e.g., "12 months")
+     * Connect deferred consideration to performance thresholds if both are provided
+   - **Deferred Consideration**:
+     * **CRITICAL**: Check Decision Atoms for deferred_consideration_amount and deferred_consideration_payment_timing_months
+     * If deferred_consideration_amount is provided, include the deferred amount (e.g., "EUR 5,000,000")
+     * If deferred_consideration_payment_timing_months is provided, include the payment timing (e.g., "12 months following Closing")
+     * Link deferred consideration to performance thresholds if applicable
+   - **If these terms are NOT extracted, omit this subsection or note "[TBD]"**
 
 **SECTION 8: TAX MATTERS (OR TAX COVENANT)**
    - **Tax Covenant**: Pre-Closing tax liabilities and specified Actual Tax Liabilities arising from carve-out actions (reference Schedule 13 if mentioned)
@@ -581,15 +849,15 @@ Generate a complete Stock Purchase Agreement with the following sections (use pr
    - Dispute Resolution: Use dispute_resolution from Decision Atoms (e.g., "Arbitration in Stockholm under the SCC Arbitration Institute Rules")
    - Jurisdiction: Use location from Decision Atoms if available
 
-### 3. **Handling Missing Values - Standard Market Terms**
-   - If a key fact is NOT provided in the Deal Facts above, use standard market terms for mid-market M&A transactions
-   - **CRITICAL**: When using standard market terms, explicitly note this in the draft
-   - Standard market terms typically include:
-     * Cap: 10-15% of purchase price
-     * Basket: EUR 500,000 - EUR 1,000,000 (deductible basket)
-     * Survival: 18-24 months (general), 36 months (fundamental warranties)
-     * Escrow: 10-15% of purchase price for 12-18 months
-     * De minimis: EUR 100,000 - EUR 250,000
+### 3. **Handling Missing Values - NO HARDCODED DEFAULTS**
+   - **CRITICAL**: If a key fact is NOT provided in the Deal Facts above, you MUST write "to be determined" or "[TBD]"
+   - **DO NOT use standard market terms or invent values**
+   - **DO NOT use placeholders like [cap_percent] or [basket_amount]**
+   - For missing indemnification terms, explicitly state: "To be determined" or "To be negotiated"
+   - Examples:
+     * If cap_percent is missing → Write: "The indemnification cap shall be [to be determined]"
+     * If basket_amount is missing → Write: "The basket threshold shall be [to be determined]"
+     * If survival_general_months is missing → Write: "General warranties shall survive for [to be determined] months"
 
 ## Drafting Style
 
@@ -598,8 +866,8 @@ Generate a complete Stock Purchase Agreement with the following sections (use pr
 - Include appropriate definitions and cross-references
 - Ensure consistency across all sections
 - **CRITICAL**: Replace ALL placeholders with actual values from Decision Atoms
-- **CRITICAL**: When using standard market terms (because values are missing), explicitly note this in the draft
-- If a Decision Atom is not provided, use standard market terms for mid-market M&A transactions, but clearly indicate it's a standard term
+- **CRITICAL**: If a Decision Atom is not provided, write "to be determined" or "[TBD]" - DO NOT invent values
+- **DO NOT use standard market terms as defaults** - always mark missing terms as "[TBD]" or "to be determined"
 
 ## Output Format
 
@@ -609,8 +877,8 @@ Return the COMPLETE SPA as structured markdown with clear section headings:
 - Use ### for subsections (e.g., "### 1.1 Definitions")
 - Use numbered lists for detailed provisions (1.1, 1.2, etc.)
 - **CRITICAL**: Use actual party names from the Party Information section above. Party names must be actual entity/company names, NOT descriptive text or clauses.
-- **Target Company Names**: If target company names are extracted (e.g., "Zephyr HoldCo", "Zephyr US NewCo"), use those exact names. If multiple target companies are mentioned, list them appropriately (e.g., "Zephyr HoldCo and Zephyr US NewCo").
-- **Business Name**: If a business name is extracted (e.g., "Zephyr Entities"), you may reference it in the recitals or definitions section as the "Business".
+- **Target Company Names**: If target company names are extracted from Decision Atoms, use those exact names. If multiple target companies are mentioned, list them appropriately.
+- **Business Name**: If a business name is extracted from Decision Atoms, you may reference it in the recitals or definitions section as the "Business".
 - If party names are not provided, use placeholders like [Seller Name], [Buyer Name], [Target Company Name] and note that they should be filled in.
 - Follow the structure and style of precedent SPA documents provided
 
@@ -631,7 +899,7 @@ If survival_general_months = 18:
 
 ## Precedent SPA Structure Reference
 
-Use the precedent SPA documents provided (especially the Zephyr SPA) to understand:
+Use the precedent SPA documents provided as structural reference to understand:
 - Standard clause numbering and structure (e.g., 1.1, 1.2, 2.1, etc.)
 - Typical language and phrasing for each section
 - Cross-referencing patterns between sections
@@ -809,32 +1077,179 @@ Generate the COMPLETE Stock Purchase Agreement now. Include all 10 sections list
                         "extract_multiple": True
                     }
                 },
-                # Escrow references
+                # Indemnification Cap - Percentage
                 {
-                    "pattern_id": "loi_escrow_reference",
-                    "name": "Escrow Reference",
+                    "pattern_id": "loi_cap_percent",
+                    "name": "Indemnification Cap Percentage",
                     "node_type": "EconomicTerm",
-                    "method": "regex",
-                    "pattern": r'\b(?:escrow|holdback|hold\s+back)\s*(?:amount|percentage|percent|%)?\s*(?:of|equal\s+to)?\s*(?:EUR|USD|GBP|CHF)?\s*([\d,]+\.?\d*)?\s*(?:%|percent)?',
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:cap|maximum\s+liability|limited\s+to|shall\s+not\s+exceed)\s+(?:of\s+)?(?:the\s+)?(?:purchase\s+price|deal\s+value|base\s+purchase\s+price)?\s*(?:of\s+)?(\d+(?:\.\d+)?)\s*%',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "cap_percent",
+                        "extract_value": 1,
+                        "value_type": "float"
+                    }
+                },
+                # Indemnification Cap - Absolute Amount
+                {
+                    "pattern_id": "loi_cap_amount",
+                    "name": "Indemnification Cap Amount",
+                    "node_type": "EconomicTerm",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:cap|maximum\s+liability|limited\s+to|shall\s+not\s+exceed)\s+(?:of\s+)?(?:EUR|USD|GBP|CHF)?\s*([\d,]+\.?\d*)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "cap_amount",
+                        "extract_value": 1,
+                        "value_type": "float"
+                    }
+                },
+                # Basket Amount
+                {
+                    "pattern_id": "loi_basket_amount",
+                    "name": "Basket Amount",
+                    "node_type": "EconomicTerm",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:basket|deductible|threshold|de\s+minimis)\s+(?:amount|of)?\s*(?:EUR|USD|GBP|CHF)?\s*([\d,]+\.?\d*)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "basket_amount",
+                        "extract_value": 1,
+                        "value_type": "float"
+                    }
+                },
+                # Basket Type
+                {
+                    "pattern_id": "loi_basket_type",
+                    "name": "Basket Type",
+                    "node_type": "LegalConcept",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:first\s+dollar|deductible|tipping)\s+(?:basket|threshold)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "basket_type",
+                        "extract_value": True,
+                        "value_type": "string",
+                        "normalize_values": {
+                            "first dollar": "first_dollar",
+                            "deductible": "deductible",
+                            "tipping": "tipping"
+                        }
+                    }
+                },
+                # Escrow references - Percentage
+                {
+                    "pattern_id": "loi_escrow_percent",
+                    "name": "Escrow Percentage",
+                    "node_type": "EconomicTerm",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:escrow|holdback|hold\s+back)\s+(?:of\s+)?(?:the\s+)?(?:purchase\s+price|deal\s+value)?\s*(?:of\s+)?(\d+(?:\.\d+)?)\s*%',
                     "confidence_threshold": 0.85,
                     "priority": "high",
                     "properties": {
                         "extract_name": "escrow_percent",
-                        "extract_value": True
+                        "extract_value": 1,
+                        "value_type": "float"
                     }
                 },
-                # Survival period references
+                # Escrow references - Amount
                 {
-                    "pattern_id": "loi_survival_reference",
-                    "name": "Survival Period Reference",
+                    "pattern_id": "loi_escrow_amount",
+                    "name": "Escrow Amount",
+                    "node_type": "EconomicTerm",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:escrow|holdback|hold\s+back)\s+(?:amount|of)?\s*(?:EUR|USD|GBP|CHF)?\s*([\d,]+\.?\d*)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "escrow_amount",
+                        "extract_value": 1,
+                        "value_type": "float"
+                    }
+                },
+                # Escrow Duration
+                {
+                    "pattern_id": "loi_escrow_duration",
+                    "name": "Escrow Duration",
                     "node_type": "TimingConcept",
-                    "method": "regex",
-                    "pattern": r'\b(?:survival\s+period|survive\s+for|survival)\s+(?:of\s+)?(\d+)\s+(?:month|months|year|years)',
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:escrow|holdback)\s+(?:period|duration|for)\s+(?:of\s+)?(\d+)\s+(?:month|months|year|years)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "escrow_duration",
+                        "extract_value": 1,
+                        "value_type": "int",
+                        "normalize_to_months": True
+                    }
+                },
+                # Survival period references - General
+                {
+                    "pattern_id": "loi_survival_general",
+                    "name": "General Warranty Survival Period",
+                    "node_type": "TimingConcept",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:general|standard|ordinary)\s+(?:warranties?|representations?|reps?)\s+(?:shall\s+)?(?:survive|survival)\s+(?:for\s+)?(?:a\s+period\s+of\s+)?(\d+)\s+(?:month|months|year|years)',
                     "confidence_threshold": 0.85,
                     "priority": "high",
                     "properties": {
                         "extract_name": "survival_general_months",
-                        "extract_duration": 1
+                        "extract_value": 1,
+                        "value_type": "int",
+                        "normalize_to_months": True
+                    }
+                },
+                # Survival period references - Fundamental
+                {
+                    "pattern_id": "loi_survival_fundamental",
+                    "name": "Fundamental Warranty Survival Period",
+                    "node_type": "TimingConcept",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:fundamental|title|organization|authority)\s+(?:warranties?|representations?|reps?)\s+(?:shall\s+)?(?:survive|survival)\s+(?:for\s+)?(?:a\s+period\s+of\s+)?(\d+)\s+(?:month|months|year|years|indefinite)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "survival_fundamental_months",
+                        "extract_value": 1,
+                        "value_type": "int",
+                        "normalize_to_months": True,
+                        "indefinite_value": -1
+                    }
+                },
+                # Survival period references - Generic (fallback)
+                {
+                    "pattern_id": "loi_survival_reference",
+                    "name": "Survival Period Reference",
+                    "node_type": "TimingConcept",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:survival\s+period|survive\s+for|survival)\s+(?:of\s+)?(\d+)\s+(?:month|months|year|years)',
+                    "confidence_threshold": 0.85,
+                    "priority": "medium",
+                    "properties": {
+                        "extract_name": "survival_general_months",
+                        "extract_value": 1,
+                        "value_type": "int",
+                        "normalize_to_months": True
+                    }
+                },
+                # De Minimis Threshold
+                {
+                    "pattern_id": "loi_de_minimis",
+                    "name": "De Minimis Threshold",
+                    "node_type": "EconomicTerm",
+                    "method": "llm_regex_hybrid",
+                    "pattern": r'\b(?:de\s+minimis|de\s+minimus|minimum\s+threshold)\s+(?:amount|of)?\s*(?:EUR|USD|GBP|CHF)?\s*([\d,]+\.?\d*)',
+                    "confidence_threshold": 0.85,
+                    "priority": "high",
+                    "properties": {
+                        "extract_name": "de_minimis",
+                        "extract_value": 1,
+                        "value_type": "float"
                     }
                 },
                 # Governing law
@@ -1302,21 +1717,6 @@ Generate the indemnity section now:""",
                         "extract_name": "SurvivalPeriod",
                         "timing_type": "survival",
                         "extract_duration": 1
-                    }
-                },
-                {
-                    "pattern_id": "spa_zephyr_entity_legal_entity",
-                    "name": "ZephyrEntity LegalEntity",
-                    "node_type": "LegalEntity",
-                    "method": "regex",
-                    "pattern": r'\b(?:Zephyr|Zephyr\s+(?:AB|Inc|Ltd|LLC|Corp)|Zeaphyrnd|Zephyrnd|Zephyr\s+Entity|Zephyr\s+Entities)(?=\s*[,\.]|\s*$|\n)',
-                    "confidence_threshold": 0.8,
-                    "priority": "high",
-                    "properties": {
-                        "extract_name": "ZephyrEntity",
-                        "entity_type": "company",
-                        "ocr_tolerance": True,
-                        "case_insensitive": True
                     }
                 },
                 # Additional critical nodes from reference ontology
@@ -1892,13 +2292,29 @@ def detect_document_type(document_title: str, document_type: Optional[str] = Non
         document_type: Optional document type from classification
         
     Returns:
-        Document type key (e.g., "form_i862", "loi") or None
+        Document type key (e.g., "form_i862", "loi", "safe_loi") or None
     """
     # Combine title and type for matching
     search_text = f"{document_title} {document_type or ''}".lower()
     
-    # Check each mapping
+    # Check for SAFE/Convertible Note first (more specific)
     for doc_key, config in DOCUMENT_TYPE_MAPPINGS.items():
+        if doc_key == "safe_loi":
+            for input_type in config.input_types:
+                if input_type.lower() in search_text:
+                    return doc_key
+    
+    # Check for instrument_type in Decision Atoms if available (would need to be passed)
+    # For now, check document content patterns
+    safe_patterns = ["safe", "simple agreement for future equity", "convertible", "promissory note", 
+                    "convertible note", "convertible promissory"]
+    if any(pattern in search_text for pattern in safe_patterns):
+        return "safe_loi"
+    
+    # Check each mapping (excluding safe_loi which we already checked)
+    for doc_key, config in DOCUMENT_TYPE_MAPPINGS.items():
+        if doc_key == "safe_loi":
+            continue
         for input_type in config.input_types:
             if input_type.lower() in search_text:
                 return doc_key
@@ -2182,3 +2598,174 @@ def is_valid_edge(source_node_type: str, edge_type: str, target_node_type: str,
     
     return False
 
+
+# ============================================================================
+# Category-Specific Profiles
+# ============================================================================
+# These profiles define node types, required aspects, and validation rules
+# for specific document categories (NDA, MSA/SaaS/DPA, SPA/M&A)
+
+NDA_PROFILE = {
+    "node_types": [
+        "ConfidentialInfoCategory",  # business, technical, source code, personal data
+        "PermittedRecipient",  # employees, advisors, affiliates
+        "UseRestriction",
+        "DisclosureRestriction",
+        "CompelledDisclosureProcess"
+    ],
+    "required_aspects": [
+        "confidential_information_scope",
+        "exclusions",
+        "purpose",
+        "permitted_recipients",
+        "standard_of_care",
+        "term_and_survival",
+        "return_destruction",
+        "residuals",
+        "compelled_disclosure",
+        "injunctive_relief"
+    ],
+    "validations": [
+        "purpose_present",
+        "term_present",
+        "permitted_recipients_present",
+        "residuals_clause_present"
+    ]
+}
+
+MSA_SAAS_DPA_PROFILE = {
+    "node_types": [
+        "ServiceComponent",
+        "SLA",
+        "SecurityControl",
+        "Subprocessor",
+        "DataType",  # PII, PHI, customer content
+        "ProcessingPurpose",
+        "ComplianceFramework"  # SOC2, ISO27001
+    ],
+    "required_aspects": [
+        "services_scope",
+        "slas",
+        "pricing",
+        "ip_ownership",
+        "license_grants",
+        "data_processing_roles",
+        "subprocessors",
+        "security_measures",
+        "breach_notice",
+        "liability_caps",
+        "indemnities"
+    ],
+    "validations": [
+        "services_scope_present",
+        "data_processing_roles_present",
+        "security_measures_present"
+    ]
+}
+
+SPA_MA_PROFILE = {
+    "node_types": [
+        "DealStructure",  # share vs asset
+        "EquityInstrument",
+        "EscrowArrangement",
+        "SurvivalPeriod",
+        "Consideration",  # purchase price mechanics
+        "ConditionPrecedent",  # CPs with deliverables
+        "RepresentationsWarranties",  # rep categories
+        "Covenants",  # ongoing obligations
+        "IndemnityLimitations",  # cap, basket, survival
+        "DisclosureSchedules"  # schedule mappings
+    ],
+    "required_aspects": [
+        "consideration_mechanics",
+        "closing_conditions",
+        "reps_warranties",
+        "covenants",
+        "indemnity_structure",
+        "cap_basket_survival",
+        "escrows_holdbacks",
+        "regulatory_approvals",
+        "third_party_consents",
+        "disclosure_schedules"
+    ],
+    "validations": [
+        "cap_present_if_indemnity_exists",
+        "basket_present_if_indemnity_exists",
+        "survival_period_present_if_indemnity_exists",
+        "cp_has_deliverable",
+        "cp_has_responsible_party",
+        "purchase_price_has_currency",
+        "purchase_price_has_payment_timing"
+    ]
+}
+
+# Category profile mapping
+CATEGORY_PROFILES = {
+    "NDA": NDA_PROFILE,
+    "MSA": MSA_SAAS_DPA_PROFILE,
+    "SaaS": MSA_SAAS_DPA_PROFILE,
+    "DPA": MSA_SAAS_DPA_PROFILE,
+    "SPA": SPA_MA_PROFILE,
+    "M&A": SPA_MA_PROFILE,
+    "m&a": SPA_MA_PROFILE
+}
+
+
+def get_category_profile(document_type: Optional[str] = None, category: Optional[DocumentCategory] = None) -> Optional[Dict[str, Any]]:
+    """
+    Get category profile for a document type or category.
+    
+    Args:
+        document_type: Document type string (e.g., "SPA", "NDA")
+        category: DocumentCategory enum value
+    
+    Returns:
+        Category profile dictionary or None if not found
+    """
+    # Try document_type first
+    if document_type:
+        doc_type_upper = document_type.upper()
+        if doc_type_upper in CATEGORY_PROFILES:
+            return CATEGORY_PROFILES[doc_type_upper]
+    
+    # Try category
+    if category:
+        category_str = category.value.lower()
+        if category_str in CATEGORY_PROFILES:
+            return CATEGORY_PROFILES[category_str]
+    
+    return None
+
+
+def get_required_aspects(document_type: Optional[str] = None, category: Optional[DocumentCategory] = None) -> List[str]:
+    """
+    Get required aspects for a document type or category.
+    
+    Args:
+        document_type: Document type string
+        category: DocumentCategory enum value
+    
+    Returns:
+        List of required aspect names
+    """
+    profile = get_category_profile(document_type=document_type, category=category)
+    if profile:
+        return profile.get("required_aspects", [])
+    return []
+
+
+def get_validation_rules(document_type: Optional[str] = None, category: Optional[DocumentCategory] = None) -> List[str]:
+    """
+    Get validation rules for a document type or category.
+    
+    Args:
+        document_type: Document type string
+        category: DocumentCategory enum value
+    
+    Returns:
+        List of validation rule names
+    """
+    profile = get_category_profile(document_type=document_type, category=category)
+    if profile:
+        return profile.get("validations", [])
+    return []

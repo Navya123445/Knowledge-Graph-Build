@@ -1,0 +1,456 @@
+# STOCK PURCHASE AGREEMENT
+
+This STOCK PURCHASE AGREEMENT (this “Agreement”) is made and entered into as of the ___ day of ____________, 20__ (the “Signing Date”),
+
+**BY AND AMONG:**
+
+**Seller:** [●], a company duly organized and validly existing under the laws of [●], with its registered office at [●] (“Seller”);
+
+**Buyer:** [●], a company duly organized and validly existing under the laws of [●], with its registered office at [●] (“Buyer”);
+
+**Target Companies:** Zephyr Hold Co and Zephyr US New Co, companies duly organized and validly existing under the laws of their respective jurisdictions (together, the “Target Companies”);
+
+**Business:** Zephyr Entities, the business operated by the Target Companies.
+
+**RECITALS**
+
+WHEREAS, Seller owns all of the issued and outstanding shares (the “Shares”) of the Target Companies;
+
+WHEREAS, Buyer desires to purchase from Seller, and Seller desires to sell to Buyer, the Shares, together with certain operating assets and liabilities in Mexico (the “Mexico Assets”), pursuant to the terms and conditions set forth in this Agreement;
+
+WHEREAS, the parties intend to effect the legal and operational separation of the Business from Seller’s retained group through a carve-out process (the “Carve-Out”) and to enter into transitional services agreements to facilitate the transition (the “Transitional Services”);
+
+NOW, THEREFORE, in consideration of the mutual covenants and agreements contained herein, the parties agree as follows:
+
+---
+
+## 1. DEFINITIONS, CONSTRUCTION AND INTERPRETATION
+
+### 1.1 Definitions
+
+For purposes of this Agreement, the following terms shall have the meanings set forth below:
+
+- **“AccountingExpert”** means an expert from a reputable international accounting firm, that is not currently performing auditing or other services to any of the Parties or their Affiliates, either jointly appointed by the Parties or, failing agreement within ten (10) Business Days, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **“ApplicableLaw”** means the law applicable to this Agreement.
+
+- **“Business”** means the development and sale of the Products operated by Zephyr Entities.
+
+- **“BusinessDay”** means a day other than a Saturday, Sunday or public holiday in Stockholm, Sweden.
+
+- **“CarveOutCommittee”** means the joint committee established by the Parties to oversee and coordinate the Carve-Out, consisting of equal representatives appointed by Seller and Buyer.
+
+- **“CarveOutExpert”** means an expert in carve-out matters from a reputable international firm, jointly appointed by the Parties or, failing agreement, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **“CarveOutStepPlan”** means the detailed plan set forth in Schedule 8.1.1 identifying the actions required to effectuate the Carve-Out.
+
+- **“DisclosedInformation”** means the material made available in Schedule 1.1DI.
+
+- **“EffectiveTime”** means 12:01 am on the Closing Date.
+
+- **“Encumbrance”** means any encumbrance including mortgage, charge, pledge, lien or other security interest.
+
+- **“FairlyDisclosed”** means having disclosed in writing in such a manner and with sufficient detail and in such context so that, on a review of the relevant documentation by the recipient together with its professional third party advisors, such recipient would be in a position to make a reasonable assessment of the nature, scope and consequences of the matter disclosed.
+
+- **“Knowledge”** means, with respect to Seller, the actual knowledge of the key members of the Seller's management team after reasonable inquiry.
+
+- **“LongStopDate”** means the date falling twelve (12) months after the Signing Date, or such later date as the Parties may agree in writing.
+
+- **“Loss”** means, without duplication, any and all direct losses, damages, liabilities, costs and expenses (including reasonable attorney fees and costs), settlements, judgments, charges, fines, penalties, interest and environmental remediation costs, and any reasonably foreseeable consequential losses.
+
+- **“Mexico Assets”** means certain operating assets and liabilities located in Mexico related to the Business.
+
+- **“OrdinaryCourse”** means in the ordinary course of business consistent with past practice.
+
+- **“OrdinaryCourseOfBusiness”** means the ordinary course of business as implicitly referenced throughout this Agreement.
+
+- **“SigningDate”** means the date of execution of this Agreement.
+
+- **“Target Companies”** means Zephyr Hold Co and Zephyr US New Co.
+
+- **“Transaction”** means the transactions contemplated by this Agreement, including the purchase and sale of the Shares and the transfer of the Mexico Assets.
+
+- **“Transitional Services”** means the services to be provided by Seller to Buyer pursuant to agreed transitional services agreements following Closing.
+
+### 1.2 Construction and Interpretation
+
+In this Agreement, unless the context otherwise requires:
+
+(a) The singular includes the plural and vice versa.
+
+(b) References to any gender include all genders.
+
+(c) Headings are for convenience only and shall not affect interpretation.
+
+(d) References to Sections, Schedules, and Exhibits are to this Agreement unless otherwise specified.
+
+(e) The words “include,” “includes,” and “including” are deemed to be followed by “without limitation.”
+
+---
+
+## 2. PURCHASE AND SALE
+
+### 2.1 Sale and Purchase of Shares
+
+Subject to the terms and conditions of this Agreement, Seller agrees to sell, assign, transfer, convey and deliver to Buyer, and Buyer agrees to purchase from Seller, all of Seller’s right, title and interest in and to all of the issued and outstanding shares of the Target Companies (the “Shares”).
+
+### 2.2 Transfer of Mexico Assets
+
+In addition to the sale of the Shares, Seller shall transfer to Buyer certain operating assets and liabilities in Mexico (the “Mexico Assets”) as part of the Transaction.
+
+### 2.3 Purchase and Sale of the Business
+
+The Transaction shall include the acquisition by Buyer of the Business operated by the Target Companies, including the Shares and the Mexico Assets.
+
+### 2.4 Closing
+
+The closing of the purchase and sale of the Shares and the transfer of the Mexico Assets (the “Closing”) shall take place at [●] or such other place as the Parties may agree, on a date to be agreed by the Parties, which shall be no later than the LongStopDate (the “Closing Date”).
+
+### 2.5 Deliveries at Closing
+
+At the Closing, Seller shall deliver to Buyer:
+
+(a) Share certificates representing the Shares, duly endorsed or accompanied by duly executed stock powers;
+
+(b) Resignations of directors and officers of the Target Companies as reasonably requested by Buyer;
+
+(c) All documents necessary to transfer the Mexico Assets to Buyer;
+
+(d) Such other documents and instruments as are reasonably necessary to effectuate the transactions contemplated by this Agreement.
+
+---
+
+## 3. PURCHASE PRICE AND PAYMENT
+
+### 3.1 Purchase Price
+
+The base purchase price for the Shares and the Mexico Assets shall be EUR 103,650,423.50 (the “Base Purchase Price”).
+
+### 3.2 Purchase Price Adjustment
+
+The Base Purchase Price shall be subject to a post-Closing true-up adjustment based on the Actual Closing Net Debt and Actual Closing Working Capital of the Target Companies as of the Closing Date (the “Purchase Price Adjustment”).
+
+The Purchase Price Adjustment shall be calculated in accordance with the principles set forth in Schedule 3.2 and shall be paid or refunded by the relevant Party within thirty (30) Business Days following delivery of the Closing Accounts.
+
+### 3.3 Payment of Purchase Price
+
+The Purchase Price, as adjusted pursuant to Section 3.2, shall be paid by Buyer to Seller by wire transfer of immediately available funds to a bank account designated by Seller on the Closing Date.
+
+---
+
+## 4. CONDITIONS PRECEDENT
+
+The obligations of Buyer to consummate the transactions contemplated by this Agreement are subject to the satisfaction or waiver on or prior to the Closing Date of the following conditions precedent:
+
+### 4.1 Carve-Out Completion
+
+Seller shall have completed all actions marked with an asterisk (*) in the Carve-Out Step Plan (Schedule 8.1.1).
+
+### 4.2 FDI Clearance
+
+The Italian FDI Authority shall have issued clearance pursuant to decreto legge no. 21 of 15 March 2012, or the applicable forty-five (45) day waiting period shall have expired without objection.
+
+### 4.3 TSA Readiness
+
+The Transitional Services Agreement shall be in agreed form and ready for execution.
+
+### 4.4 Works Council Consultation
+
+All mandatory employee consultation procedures, including works council consultations required under Applicable Law, shall have been completed.
+
+---
+
+## 5. CLOSING
+
+### 5.1 Closing Deliveries by Seller
+
+At the Closing, Seller shall deliver to Buyer:
+
+(a) Share certificates representing the Shares, duly endorsed or accompanied by duly executed stock powers;
+
+(b) Resignations of directors and officers of the Target Companies as reasonably requested by Buyer;
+
+(c) All documents necessary to transfer the Mexico Assets to Buyer;
+
+(d) Certificates of good standing and other corporate documents as reasonably requested;
+
+(e) Such other documents and instruments as are reasonably necessary to effectuate the transactions contemplated by this Agreement.
+
+### 5.2 Closing Deliveries by Buyer
+
+At the Closing, Buyer shall deliver to Seller:
+
+(a) The Purchase Price in accordance with Section 3.3;
+
+(b) Such other documents and instruments as are reasonably necessary to effectuate the transactions contemplated by this Agreement.
+
+### 5.3 Closing Mechanics
+
+The Closing shall be deemed effective as of the Effective Time.
+
+---
+
+## 6. REPRESENTATIONS AND WARRANTIES
+
+### 6.1 Seller’s Representations and Warranties
+
+Seller represents and warrants to Buyer that, as of the Signing Date and as of the Closing Date, except as FairlyDisclosed in the DisclosedInformation:
+
+#### 6.1.1 Customary Business Warranties
+
+(a) The Target Companies have been conducted in the OrdinaryCourse consistent with past practice.
+
+(b) The Target Companies have all requisite corporate power and authority to own their assets and conduct their business as presently conducted.
+
+(c) The financial statements of the Target Companies fairly present their financial condition and results of operations.
+
+(d) The Target Companies are in compliance with all ApplicableLaw in all material respects.
+
+#### 6.1.2 Tax Warranties
+
+(a) The Target Companies have filed all tax returns required to be filed and have paid all taxes due.
+
+(b) There are no outstanding tax audits or assessments that would materially affect the Target Companies.
+
+#### 6.1.3 Fundamental Warranties
+
+(a) Seller has good and valid title to the Shares, free and clear of any Encumbrance.
+
+(b) Seller has full power and authority to enter into and perform this Agreement.
+
+(c) No insolvency or bankruptcy proceedings are pending or threatened against Seller or the Target Companies.
+
+### 6.2 Buyer’s Representations and Warranties
+
+Buyer represents and warrants to Seller that, as of the Signing Date and as of the Closing Date:
+
+(a) Buyer has full corporate power and authority to enter into and perform this Agreement.
+
+(b) The execution and delivery of this Agreement and the consummation of the transactions contemplated hereby have been duly authorized by all necessary corporate action.
+
+(c) This Agreement constitutes a valid and binding obligation of Buyer enforceable in accordance with its terms.
+
+### 6.3 Survival of Warranties
+
+The representations and warranties set forth in this Section 6 shall survive the Closing for a period of eighteen (18) months, except for fundamental warranties which shall survive as set forth in Section 12.
+
+---
+
+## 7. WARRANTIES OF THE SELLER'S GUARANTOR AND THE BUYER'S GUARANTOR
+
+Seller’s Guarantor and Buyer’s Guarantor shall guarantee their respective principal’s obligations under this Agreement in customary form and substance, including but not limited to the due performance of all covenants, representations, warranties, and indemnification obligations.
+
+---
+
+## 8. WARRANTIES OF THE BUYER
+
+Buyer hereby represents and warrants to Seller that Buyer has the capacity and authority to enter into this Agreement and perform its obligations hereunder, including standard capacity and authority representations.
+
+---
+
+## 9. THE CARVE-OUT OF THE BUSINESS
+
+### 9.1 Carve-Out Process
+
+The Parties shall cooperate in good faith to effectuate the Carve-Out of the Business from Seller’s retained group in accordance with the CarveOutStepPlan (Schedule 8.1.1).
+
+### 9.2 Carve-Out Committee
+
+The CarveOutCommittee shall oversee and coordinate the Carve-Out process, resolving disputes and facilitating cooperation between the Parties.
+
+### 9.3 Transfer of Assets and Employees
+
+Seller shall transfer to Buyer all assets, contracts, employees, and intellectual property necessary for the operation of the Business as set forth in the CarveOutStepPlan.
+
+### 9.4 Transitional Services
+
+Seller shall provide Transitional Services to Buyer pursuant to the Transitional Services Agreement to be executed at or prior to Closing.
+
+---
+
+## 10. COVENANTS
+
+### 10.1 Pre-Closing Covenants
+
+(a) Seller shall conduct the Business in the OrdinaryCourse consistent with past practice until the Closing Date.
+
+(b) Seller shall provide Buyer and its representatives reasonable access to the Business and all relevant information for due diligence purposes.
+
+### 10.2 Post-Closing Covenants
+
+(a) Non-Compete and Non-Solicitation. Seller agrees that for a period of [standard market term: 18 months] following Closing, Seller shall not compete with the Business nor solicit key employees or customers of the Business.
+
+(b) Announcements. Neither Party shall make any public announcement or press release regarding the Transaction without the prior written consent of the other Party, except as required by ApplicableLaw.
+
+### 10.3 Confidentiality
+
+The Parties agree to keep confidential all terms of this Agreement and all information exchanged in connection with the Transaction, except as required by law or agreed in writing.
+
+---
+
+## 11. GUARANTEES
+
+Seller’s Guarantor and Buyer’s Guarantor shall guarantee their respective principal’s obligations under this Agreement, including payment obligations, performance of covenants, and indemnification obligations, in customary form and substance.
+
+---
+
+## 12. COMPENSATION, REMEDIES AND LIMITATIONS (INDEMNIFICATION)
+
+### 12.1 Indemnification Obligations
+
+Seller shall indemnify and hold harmless Buyer and its Affiliates from and against any Losses arising out of or resulting from:
+
+(a) Any breach of any representation, warranty, covenant or agreement of Seller contained in this Agreement;
+
+(b) Pre-Closing tax liabilities and specified identified risks as set forth in this Agreement.
+
+### 12.2 Limitations on Liability
+
+The liability of Seller and Buyer for claims under this Agreement shall be subject to the following limitations, except in cases of fraud or willful misconduct:
+
+(a) Monetary caps, de minimis/basket thresholds, and time-limits as set forth herein.
+
+### 12.3 Survival Periods
+
+(a) General warranties and covenants shall survive for eighteen (18) months following the Closing Date.
+
+(b) Fundamental warranties shall survive for the period specified in this Agreement or as required by law.
+
+### 12.4 Notice of Claims
+
+Buyer shall notify Seller in writing promptly upon becoming aware of any claim for indemnification.
+
+---
+
+## 13. TAX MATTERS
+
+### 13.1 Tax Covenant
+
+Seller shall be responsible for all pre-Closing tax liabilities and specified Actual Tax Liabilities arising from carve-out actions as detailed in Schedule 13.
+
+### 13.2 Tax Returns and Cooperation
+
+Seller shall prepare and file all tax returns for periods ending on or before the Closing Date. Buyer shall prepare and file all tax returns for periods after the Closing Date. The Parties shall cooperate and provide each other with information reasonably necessary for tax filings.
+
+### 13.3 Tax Refunds and Transfer Taxes
+
+Any tax refunds, transfer taxes, or similar amounts relating to the Business shall be allocated between the Parties in accordance with ApplicableLaw and the terms set forth in Schedule 13.
+
+---
+
+## 14. PAYMENTS
+
+### 14.1 Payment Method
+
+All payments under this Agreement shall be made by wire transfer of immediately available funds to the account designated by the receiving Party.
+
+### 14.2 Payment Timing
+
+The Purchase Price shall be paid on the Closing Date, subject to adjustment as provided in Section 3.
+
+---
+
+## 15. MISCELLANEOUS
+
+### 15.1 Exclusivity
+
+Seller agrees that, from the Signing Date until the Closing Date or earlier termination of this Agreement, it shall not, directly or indirectly, solicit, initiate, or encourage any inquiries, proposals or offers from any third party relating to the sale of the Business or the Shares.
+
+### 15.2 Confidentiality
+
+All terms of this Agreement and information shared for due diligence shall remain confidential in accordance with the attached NDA/confidentiality agreement.
+
+### 15.3 Notices
+
+All notices under this Agreement shall be in writing and delivered by hand, courier, or registered mail to the addresses set forth in this Agreement or as otherwise notified, and shall be deemed given upon receipt.
+
+### 15.4 Assignment
+
+Neither Party may assign or transfer its rights or obligations under this Agreement without the prior written consent of the other Party, except to an Affiliate or successor entity.
+
+### 15.5 Entire Agreement
+
+This Agreement, including all Schedules and Exhibits, constitutes the entire agreement between the Parties with respect to the subject matter hereof and supersedes all prior agreements and understandings.
+
+### 15.6 Severability
+
+If any provision of this Agreement is held to be invalid or unenforceable, the remaining provisions shall continue in full force and effect.
+
+### 15.7 Amendments
+
+This Agreement may be amended or modified only by a written instrument signed by all Parties.
+
+### 15.8 Guarantors
+
+Seller’s Guarantor and Buyer’s Guarantor guarantee their respective principal’s obligations under this Agreement.
+
+---
+
+## 16. GOVERNING LAW AND DISPUTE RESOLUTION
+
+### 16.1 Governing Law
+
+This Agreement shall be governed by and construed in accordance with Swedish law.
+
+### 16.2 Dispute Resolution
+
+Any dispute arising out of or in connection with this Agreement shall be finally resolved by arbitration in Stockholm, Sweden, under the SCC Arbitration Institute Rules by one or more arbitrators appointed in accordance with such Rules.
+
+---
+
+## LIST OF SCHEDULES
+
+- Schedule 1.1DI — Disclosed Information  
+- Schedule 3.2 — Purchase Price Adjustment Principles  
+- Schedule 8.1.1 — Carve-Out Step Plan  
+- Schedule 13 — Tax Matters  
+
+---
+
+## SIGNATURES
+
+IN WITNESS WHEREOF, the Parties have caused this Agreement to be executed by their duly authorized representatives as of the date first written above.
+
+**SELLER:**  
+[●]
+
+By: ___________________________  
+Name:  
+Title:  
+
+**BUYER:**  
+[●]
+
+By: ___________________________  
+Name:  
+Title:  
+
+**SELLER'S GUARANTOR:**  
+
+By: ___________________________  
+Name:  
+Title:  
+
+**BUYER'S GUARANTOR:**  
+
+By: ___________________________  
+Name:  
+Title:  
+
+**TARGET COMPANIES:**  
+
+Zephyr Hold Co
+
+By: ___________________________  
+Name:  
+Title:  
+
+Zephyr US New Co
+
+By: ___________________________  
+Name:  
+Title:  
+
+---
+
+*End of Agreement*

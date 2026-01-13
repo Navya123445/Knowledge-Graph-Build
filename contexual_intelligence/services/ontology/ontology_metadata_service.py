@@ -496,7 +496,7 @@ class DictionaryTableGenerator:
             NodeType.OBLIGATION: "PaymentObligation,TransferObligation,Warranty",
             NodeType.OBLIGATION_SET: "SellerObligations,BuyerObligations",
             NodeType.PARTY: "Seller,Buyer,SellersGuarantor",
-            NodeType.LEGAL_ENTITY: "ZephyrEntity",
+            NodeType.LEGAL_ENTITY: "LegalEntity",  # Generic - actual entity names extracted from documents
             NodeType.QUALIFIER: "KnowledgeQualifier,DisclosedInformation",
             NodeType.CONTEXTUAL_CONCEPT: "Jurisdiction,ApplicableLaw",
             NodeType.TIMING_CONCEPT: "TimePeriod,EffectiveTime,BusinessDay",

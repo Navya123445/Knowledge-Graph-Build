@@ -1,7 +1,7 @@
 """
 Critical Node Extractor
 
-Extracts specific critical nodes identified in the Zephyr reference ontology.
+Extracts specific critical nodes identified in the reference ontology.
 This ensures we match the exact nodes expected for high accuracy.
 """
 
@@ -226,7 +226,7 @@ class CriticalNodeExtractor:
                 return True
             # Check for noise phrases that shouldn't be Economic Terms
             noise_phrases = [
-                'the zephyr entities will have the structure',
+                'the entities will have the structure',
                 'the scope of information',
                 'will have the structure',
                 'the structure',
@@ -619,6 +619,39 @@ class CriticalNodeExtractor:
             base_props["unit"] = value_extracted.get("unit")
             base_props["currency"] = value_extracted.get("currency")
             base_props["formula"] = value_extracted.get("formula")
+            
+            # Add description with actual value
+            value_display = ""
+            if base_props.get("value"):
+                try:
+                    value = base_props["value"]
+                    if isinstance(value, (int, float)):
+                        if value >= 1000000:
+                            value_display = f" (Value: ${value/1000000:.2f}M)" if value % 1000000 == 0 else f" (Value: ${value:,.2f})"
+                        elif value >= 1000:
+                            value_display = f" (Value: ${value:,.2f})"
+                        else:
+                            value_display = f" (Value: {value})"
+                    else:
+                        value_display = f" (Value: {value})"
+                except (ValueError, TypeError):
+                    value_display = f" (Value: {base_props.get('value')})"
+            elif base_props.get("formula"):
+                value_display = f" (Formula: {base_props['formula']})"
+            
+            name_lower = name.lower()
+            if "purchase price" in name_lower or "price" in name_lower:
+                base_props["description"] = f"Purchase price calculation: {name}{value_display}. Typically calculated as Enterprise Value adjusted for Net Debt and Working Capital."
+            elif "enterprise value" in name_lower or "ev" in name_lower:
+                base_props["description"] = f"Enterprise value: {name}{value_display}. Base valuation before adjustments."
+            elif "working capital" in name_lower or "wc" in name_lower:
+                base_props["description"] = f"Working capital: {name}{value_display}. Subject to true-up adjustment post-closing."
+            elif "net debt" in name_lower:
+                base_props["description"] = f"Net debt: {name}{value_display}. Calculated based on 13-component definition."
+            elif "adjustment" in name_lower:
+                base_props["description"] = f"Price adjustment: {name}{value_display}. Post-closing adjustment mechanism."
+            else:
+                base_props["description"] = f"Economic term: {name}{value_display}"
         elif node_type == NodeType.EVENT_CONCEPT:
             base_props["event_id"] = str(uuid.uuid4())
             base_props["event_type"] = "milestone"

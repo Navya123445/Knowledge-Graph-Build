@@ -8,7 +8,7 @@ from typing import List, Dict, Any, Optional
 from services.ontology.semantic_relationship_inferencer import SemanticRelationshipInferencer
 from services.ontology.ontology_aware_node_creator import OntologyAwareNodeCreator
 from services.ontology.ontology_validator import OntologyValidator
-from services.ontology.graph_refiner import GraphRefiner
+# GraphRefiner functionality merged into this file
 from services.ontology.neo4j_client import Neo4jClient
 from services.ontology.universal_node_mapper import UniversalNodeMapper
 from services.generation.llm_service import LLMService
@@ -68,7 +68,7 @@ class HybridGraphBuilder:
             reference_edges_csv=reference_edges_csv
         )
         
-        self.refiner = GraphRefiner(llm_service=self.llm_service)
+        # Graph refinement methods are now internal to this class (merged from GraphRefiner)
     
     def build_graph_with_validation(
         self,
@@ -154,13 +154,13 @@ class HybridGraphBuilder:
         
         # Stage 4: Refine based on validation
         logger.info("Stage 4: Refining graph based on validation...")
-        refined_nodes = self.refiner.refine_nodes(
+        refined_nodes = self._refine_nodes(
             nodes=all_nodes,
             validation_results=validation_results or {},
             confidence_threshold=self.confidence_threshold
         )
         
-        refined_relationships = self.refiner.refine_relationships(
+        refined_relationships = self._refine_relationships(
             relationships=inferred_relationships,
             validation_results=validation_results or {},
             confidence_threshold=self.confidence_threshold
@@ -374,4 +374,61 @@ class HybridGraphBuilder:
         }
         
         return node_type_map.get(node_type_str)
+    
+    # Graph refinement methods (merged from GraphRefiner)
+    def _refine_nodes(
+        self,
+        nodes: List[Dict[str, Any]],
+        validation_results: Dict[str, Any],
+        confidence_threshold: float = 0.85
+    ) -> List[Dict[str, Any]]:
+        """
+        Refine nodes based on validation results.
+        
+        Args:
+            nodes: Extracted nodes
+            validation_results: Validation results from OntologyValidator
+            confidence_threshold: Minimum confidence to keep
+        
+        Returns:
+            Refined list of nodes
+        """
+        logger.info("Refining nodes based on validation results")
+        
+        # Filter by confidence
+        high_conf_nodes = [
+            n for n in nodes
+            if n.get("confidence", 1.0) >= confidence_threshold
+        ]
+        
+        logger.info(f"Refined {len(high_conf_nodes)} nodes (from {len(nodes)} original)")
+        return high_conf_nodes
+    
+    def _refine_relationships(
+        self,
+        relationships: List[Dict[str, Any]],
+        validation_results: Dict[str, Any],
+        confidence_threshold: float = 0.85
+    ) -> List[Dict[str, Any]]:
+        """
+        Refine relationships based on validation results.
+        
+        Args:
+            relationships: Extracted relationships
+            validation_results: Validation results from OntologyValidator
+            confidence_threshold: Minimum confidence to keep
+        
+        Returns:
+            Refined list of relationships
+        """
+        logger.info("Refining relationships based on validation results")
+        
+        # Filter by confidence
+        high_conf_relationships = [
+            r for r in relationships
+            if r.get("confidence", 1.0) >= confidence_threshold
+        ]
+        
+        logger.info(f"Refined {len(high_conf_relationships)} relationships (from {len(relationships)} original)")
+        return high_conf_relationships
 

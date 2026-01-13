@@ -28,7 +28,7 @@ class CanonicalNodeExtractor:
     4. Separate structural nodes (Clauses) from ontology nodes
     """
     
-    # Reference canonical nodes from Zephyr_Ontology_Phase1(Nodes).csv
+    # Reference canonical nodes from reference ontology CSV (if provided)
     # Note: Importance levels will be loaded from CSV, but we include defaults here
     REFERENCE_CANONICAL_NODES = {
         # DefinedTerms (9) - All CRITICAL or HIGH
@@ -67,7 +67,7 @@ class CanonicalNodeExtractor:
         "BuyerObligations": {"type": NodeType.OBLIGATION_SET, "layer": "Structural", "importance": "CRITICAL"},
         
         # LegalEntity (1) - CRITICAL
-        "ZephyrEntity": {"type": NodeType.LEGAL_ENTITY, "layer": "Structural", "importance": "CRITICAL"},
+        # Note: LegalEntity nodes are dynamically identified from documents, not hardcoded
         
         # Qualifier (1) - HIGH
         "KnowledgeQualifier": {"type": NodeType.QUALIFIER, "layer": "Qualifier", "importance": "HIGH"},
@@ -115,8 +115,7 @@ class CanonicalNodeExtractor:
         r"third\s*party\s*consent": "ThirdPartyConsent",
         r"\bbreach\b": "Breach",
         
-        # LegalEntity
-        r"zephyr\s*(?:entity|entities|holdco|hold\s*co)": "ZephyrEntity",
+        # LegalEntity - dynamically matched from document content
         
         # Timing
         r"time\s*period": "TimePeriod",
@@ -343,6 +342,13 @@ class CanonicalNodeExtractor:
         # Create missing reference nodes
         for canonical_name, node_info in self.REFERENCE_CANONICAL_NODES.items():
             if canonical_name not in existing_nodes:
+                # SKIP LegalEntity nodes that are entity-specific (like "ZephyrEntity")
+                if node_info["type"] == NodeType.LEGAL_ENTITY:
+                    # Only create generic LegalEntity nodes, not entity-specific ones
+                    if canonical_name.endswith("Entity") and not canonical_name == "LegalEntity":
+                        logger.debug(f"Skipping entity-specific LegalEntity: {canonical_name}")
+                        continue
+                
                 created = self._create_canonical_node(
                     canonical_name=canonical_name,
                     node_type=node_info["type"],
@@ -563,10 +569,8 @@ class CanonicalNodeExtractor:
                 elif "debt" in name_lower:
                     self.NAME_NORMALIZATION[r"(?:net\s*debt|estimated\s*closing\s*net\s*debt)"] = "NetDebt"
             
-            # Legal entity variations
-            elif node_type == NodeType.LEGAL_ENTITY:
-                if "zephyr" in name_lower:
-                    self.NAME_NORMALIZATION[r"zephyr\s*(?:entity|entities|holdco|hold\s*co|china\s*newco|us\s*newco)"] = "ZephyrEntity"
+            # Legal entity variations - dynamically normalize based on document content
+            # No hardcoded entity names - normalization patterns are built from reference ontology
         
         logger.debug(f"Built enhanced normalization map with {len(self.NAME_NORMALIZATION)} patterns")
     
@@ -642,6 +646,20 @@ class CanonicalNodeExtractor:
         try:
             import uuid
             from datetime import datetime
+            
+            # CRITICAL: For LegalEntity nodes, only create if evidence exists in document
+            if node_type == NodeType.LEGAL_ENTITY:
+                evidence_text = self._find_evidence(canonical_name, document_content)
+                if not evidence_text:
+                    logger.debug(f"Skipping {canonical_name} - no evidence in document")
+                    return False
+                
+                # Additional check: For entity-specific names (like "ZephyrEntity"), 
+                # verify the entity name actually appears in document
+                entity_name = canonical_name.replace("Entity", "").strip()
+                if entity_name and entity_name.lower() not in document_content.lower():
+                    logger.debug(f"Skipping {canonical_name} - entity name '{entity_name}' not found in document")
+                    return False
             
             # Search for evidence in document content
             evidence_text = self._find_evidence(canonical_name, document_content)
@@ -923,10 +941,8 @@ class CanonicalNodeExtractor:
                 elif "debt" in name_lower:
                     self.NAME_NORMALIZATION[r"(?:net\s*debt|estimated\s*closing\s*net\s*debt)"] = "NetDebt"
             
-            # Legal entity variations
-            elif node_type == NodeType.LEGAL_ENTITY:
-                if "zephyr" in name_lower:
-                    self.NAME_NORMALIZATION[r"zephyr\s*(?:entity|entities|holdco|hold\s*co|china\s*newco|us\s*newco)"] = "ZephyrEntity"
+            # Legal entity variations - dynamically normalize based on document content
+            # No hardcoded entity names - normalization patterns are built from reference ontology
         
         logger.debug(f"Built enhanced normalization map with {len(self.NAME_NORMALIZATION)} patterns")
     
@@ -1159,9 +1175,13 @@ class CanonicalNodeExtractor:
             if node_type in structural_types:
                 continue
             
+            # Use OPTIONAL MATCH to avoid warnings when label doesn't exist in database
+            # This is more efficient than checking label existence first
             query = f"""
-            MATCH (n:{node_type.value})
+            OPTIONAL MATCH (n:{node_type.value})
             WHERE n.document_id = $document_id
+            WITH n
+            WHERE n IS NOT NULL
             RETURN n.name as name, n.id as id, labels(n) as labels
             """
             
@@ -1173,7 +1193,13 @@ class CanonicalNodeExtractor:
                 )
                 params["matter_id"] = matter_id
             
-            results = self.neo4j.query(query, params)
+            try:
+                results = self.neo4j.query(query, params)
+            except Exception as e:
+                # If label doesn't exist, Neo4j may still throw an error
+                # Log and continue to next node type
+                logger.debug(f"Label {node_type.value} not found in database (this is expected for new node types): {e}")
+                results = []
             summary["total_extracted"] += len(results)
             
             for result in results:

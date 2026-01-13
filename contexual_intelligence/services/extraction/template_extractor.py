@@ -679,20 +679,88 @@ class TemplateExtractor:
         Args:
             config: Configuration dictionary with patterns
         """
+        loaded_node_patterns = 0
+        loaded_relationship_patterns = 0
+        
         # Load node patterns
         if "node_patterns" in config:
             for pattern_data in config["node_patterns"]:
-                pattern = ExtractionPattern(**pattern_data)
-                self.add_node_pattern(pattern)
+                try:
+                    # Validate required fields
+                    if not pattern_data.get("pattern_id"):
+                        logger.warning(f"Skipping node pattern - missing pattern_id: {pattern_data}")
+                        continue
+                    if not pattern_data.get("name"):
+                        logger.warning(f"Skipping node pattern {pattern_data.get('pattern_id')} - missing name")
+                        continue
+                    if not pattern_data.get("node_type"):
+                        logger.warning(f"Skipping node pattern {pattern_data.get('pattern_id')} - missing node_type")
+                        continue
+                    
+                    # Ensure method is valid
+                    method_str = pattern_data.get("method", "regex")
+                    try:
+                        method = ExtractionMethod(method_str) if isinstance(method_str, str) else method_str
+                    except (ValueError, TypeError):
+                        method = ExtractionMethod.REGEX
+                        logger.warning(f"Invalid method '{method_str}' for pattern {pattern_data.get('pattern_id')}, using REGEX")
+                    
+                    pattern = ExtractionPattern(
+                        pattern_id=pattern_data.get("pattern_id"),
+                        name=pattern_data.get("name"),
+                        node_type=pattern_data.get("node_type"),
+                        method=method,
+                        pattern=pattern_data.get("pattern"),
+                        confidence_threshold=pattern_data.get("confidence_threshold", 0.7),
+                        properties=pattern_data.get("properties", {}),
+                        metadata=pattern_data.get("metadata", {})
+                    )
+                    self.add_node_pattern(pattern)
+                    loaded_node_patterns += 1
+                except Exception as e:
+                    logger.warning(f"Failed to load node pattern {pattern_data.get('pattern_id', 'unknown')}: {e}")
         
         # Load relationship patterns
         if "relationship_patterns" in config:
             for pattern_data in config["relationship_patterns"]:
-                pattern = RelationshipPattern(**pattern_data)
-                self.add_relationship_pattern(pattern)
+                try:
+                    # Validate required fields
+                    if not pattern_data.get("pattern_id"):
+                        logger.warning(f"Skipping relationship pattern - missing pattern_id: {pattern_data}")
+                        continue
+                    if not pattern_data.get("name"):
+                        logger.warning(f"Skipping relationship pattern {pattern_data.get('pattern_id')} - missing name")
+                        continue
+                    if not pattern_data.get("edge_type"):
+                        logger.warning(f"Skipping relationship pattern {pattern_data.get('pattern_id')} - missing edge_type")
+                        continue
+                    
+                    # Ensure method is valid
+                    method_str = pattern_data.get("method", "regex")
+                    try:
+                        method = ExtractionMethod(method_str) if isinstance(method_str, str) else method_str
+                    except (ValueError, TypeError):
+                        method = ExtractionMethod.REGEX
+                        logger.warning(f"Invalid method '{method_str}' for pattern {pattern_data.get('pattern_id')}, using REGEX")
+                    
+                    pattern = RelationshipPattern(
+                        pattern_id=pattern_data.get("pattern_id"),
+                        name=pattern_data.get("name"),
+                        edge_type=pattern_data.get("edge_type"),
+                        source_node_type=pattern_data.get("source_node_type", ""),
+                        target_node_type=pattern_data.get("target_node_type", ""),
+                        method=method,
+                        pattern=pattern_data.get("pattern"),
+                        confidence_threshold=pattern_data.get("confidence_threshold", 0.7),
+                        metadata=pattern_data.get("metadata", {})
+                    )
+                    self.add_relationship_pattern(pattern)
+                    loaded_relationship_patterns += 1
+                except Exception as e:
+                    logger.warning(f"Failed to load relationship pattern {pattern_data.get('pattern_id', 'unknown')}: {e}")
         
-        logger.info(f"Loaded {len(config.get('node_patterns', []))} node patterns and "
-                   f"{len(config.get('relationship_patterns', []))} relationship patterns from config")
+        logger.info(f"Loaded {loaded_node_patterns} node patterns and "
+                   f"{loaded_relationship_patterns} relationship patterns from config")
     
     def _normalize_monetary_value(self, value_str: str, currency: Optional[str] = None) -> float:
         """

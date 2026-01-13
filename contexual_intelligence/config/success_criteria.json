@@ -1,0 +1,159 @@
+{
+  "version": "1.0",
+  "last_updated": "2025-01-02",
+  "success_criteria": {
+    "structural_completeness": {
+      "description": "Percentage of required deal terms present",
+      "target": 0.90,
+      "baseline": 0.55,
+      "unit": "percentage",
+      "measurement_method": "required_fields_extracted / total_required_fields"
+    },
+    "cross_clause_consistency": {
+      "description": "Defined term consistency, party-role consistency, amounts/dates consistent everywhere",
+      "target": 1.0,
+      "baseline": null,
+      "unit": "percentage",
+      "measurement_method": "consistent_items / total_items"
+    },
+    "policy_compliance": {
+      "description": "Pass rate against firm playbook rules",
+      "target": 0.95,
+      "baseline": null,
+      "unit": "percentage",
+      "measurement_method": "compliant_rules / total_rules"
+    },
+    "edit_distance": {
+      "description": "Partner redlines per section / per 10 pages",
+      "target": 5,
+      "baseline": null,
+      "unit": "redlines_per_10_pages",
+      "measurement_method": "total_redlines / (total_pages / 10)"
+    },
+    "time_to_partner_ready": {
+      "description": "Time from intake to review-ready draft",
+      "target": 180,
+      "baseline": null,
+      "unit": "seconds",
+      "measurement_method": "end_time - start_time"
+    }
+  },
+  "few_shot_learning_metrics": {
+    "extraction_completeness": {
+      "description": "Percentage of required fields extracted from LOI",
+      "target": 0.85,
+      "baseline": 0.55,
+      "unit": "percentage",
+      "measurement_method": "fields_extracted / total_required_fields"
+    },
+    "extraction_accuracy": {
+      "description": "Precision on extracted values",
+      "target": 0.95,
+      "baseline": null,
+      "unit": "percentage",
+      "measurement_method": "correct_extractions / total_extractions"
+    },
+    "average_confidence_score": {
+      "description": "Average confidence score for all extractions",
+      "target": 0.85,
+      "baseline": null,
+      "unit": "score_0_to_1",
+      "measurement_method": "sum(confidence_scores) / count(extractions)"
+    },
+    "draft_completeness": {
+      "description": "Percentage of SPA sections fully populated",
+      "target": 0.90,
+      "baseline": 0.65,
+      "unit": "percentage",
+      "measurement_method": "complete_sections / total_sections"
+    },
+    "placeholder_reduction": {
+      "description": "Percentage of generated content containing placeholders",
+      "target": 0.05,
+      "baseline": 0.25,
+      "unit": "percentage",
+      "measurement_method": "placeholder_count / total_words"
+    },
+    "first_pass_acceptance_rate": {
+      "description": "Percentage of sections accepted without major edits",
+      "target": 0.70,
+      "baseline": null,
+      "unit": "percentage",
+      "measurement_method": "accepted_sections / total_sections"
+    },
+    "review_time_reduction": {
+      "description": "Reduction in time for legal review",
+      "target": 0.35,
+      "baseline": null,
+      "unit": "percentage_reduction",
+      "measurement_method": "(baseline_time - current_time) / baseline_time"
+    },
+    "user_satisfaction_score": {
+      "description": "Average user satisfaction rating",
+      "target": 4.2,
+      "baseline": null,
+      "unit": "rating_1_to_5",
+      "measurement_method": "average(satisfaction_ratings)"
+    }
+  },
+  "go_no_go_criteria": {
+    "phase_1": {
+      "description": "Core Knowledge Graph Architecture",
+      "criteria": [
+        "Deterministic ID system operational",
+        "Draft Graph service functional",
+        "Graph merge service operational",
+        "Three-layer graph structure implemented"
+      ]
+    },
+    "phase_2": {
+      "description": "Few-Shot Learning Setup",
+      "criteria": [
+        "5-10 reference SPAs collected and validated",
+        "Extraction schema generated with 20+ entity types",
+        "Schema validation shows 90%+ coverage on hold-out SPAs"
+      ]
+    },
+    "phase_3": {
+      "description": "Enhanced Ingestion Pipeline",
+      "criteria": [
+        "Schema-guided extraction operational",
+        "Extraction completeness >75%",
+        "Validation and missingness detection functional"
+      ]
+    },
+    "phase_4": {
+      "description": "Query APIs & Graph Outputs",
+      "criteria": [
+        "All 5 MVP read models implemented",
+        "API layer operational",
+        "Graph outputs accessible via API"
+      ]
+    },
+    "phase_5": {
+      "description": "KG-First Drafting Architecture",
+      "criteria": [
+        "Five-stage drafting process operational",
+        "Style-aware generation functional",
+        "Post-generation verification working"
+      ]
+    },
+    "phase_6": {
+      "description": "Pilot & Validation",
+      "criteria": [
+        "3 of 5 primary KPIs meet targets",
+        "No critical failures (data loss, security issues)",
+        "User satisfaction >3.8/5.0",
+        "Legal expert sign-off on quality"
+      ]
+    }
+  },
+  "baseline_measurements": {
+    "extraction_completeness": 0.55,
+    "section_completion": 0.65,
+    "placeholder_rate": 0.25,
+    "processing_time_seconds": 150,
+    "notes": "Baseline measurements from current system (pre-enhancement)"
+  }
+}
+

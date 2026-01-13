@@ -24,20 +24,30 @@ from services.extraction.obligation_extractor import ObligationExtractor
 from services.extraction.legal_concept_extractor import LegalConceptExtractor
 from services.extraction.advanced_node_extractor import AdvancedNodeExtractor
 from services.extraction.critical_node_extractor import CriticalNodeExtractor
+from services.extraction.spa_module_extractor import SPAModuleExtractor
+from services.extraction.schema_guided_extractor import SchemaGuidedExtractor
 from services.ontology.ontology_template import OntologyTemplateManager
 from services.ingestion.clause_segmentation import ClauseSegmentationService
 from services.ontology.hybrid_graph_builder import HybridGraphBuilder
 from services.ontology.node_promotion_service import NodePromotionService
-from services.ontology.party_relationship_enhancer import PartyRelationshipEnhancer
-from services.ontology.obligation_set_creator import ObligationSetCreator
-from services.ontology.ontology_obligation_creator import OntologyObligationCreator
+# PartyRelationshipEnhancer merged into GraphEnhancementService
+from services.ontology.obligation_creator import ObligationSetCreator, OntologyObligationCreator
 from services.ontology.canonical_node_extractor import CanonicalNodeExtractor
+from services.ontology.edge_property_inferencer import EdgePropertyInferencer
+from services.ontology.graph_enhancement_service import GraphEnhancementService
+from services.ontology.draft_graph_service import DraftGraphService, DraftGraph
+from services.ontology.graph_merge_service import GraphMergeService
+from services.ontology.deterministic_id_service import DeterministicIDService
+from services.ontology.party_name_enrichment_service import PartyNameEnrichmentService
+from services.extraction.enhanced_spa_parser import EnhancedSPAParser
 from services.generation.embedding_service import EmbeddingService
+from services.ontology.graph_layers_service import GraphLayersService
+from services.ontology.policy_engine import PolicyEngine
 from config.ontology_schema import (
     NodeType, EdgeType,
     MatterNode, DocumentNode, ClauseNode, DecisionAtomNode
 )
-from config.settings import PARALLEL_EXTRACTION, ENABLE_HYBRID_ENHANCEMENT, FAST_MODE, EXTRACTION_MAX_WORKERS
+from config.settings import PARALLEL_EXTRACTION, ENABLE_HYBRID_ENHANCEMENT, FAST_MODE, EXTRACTION_MAX_WORKERS, USE_SCHEMA_GUIDED_EXTRACTION
 from config.document_type_repository import get_extraction_patterns
 from services.extraction.template_extractor import ExtractionPattern, RelationshipPattern, ExtractionMethod
 import logging
@@ -96,6 +106,14 @@ class AutonomousGraphBuilder:
             document_service = DocumentService(neo4j_client=self.neo4j)
         
         self.matter_service = matter_service
+        
+        # Draft Graph and Merge services for staging workflow
+        self.draft_graph_service = DraftGraphService(neo4j_client=self.neo4j)
+        self.deterministic_id_service = DeterministicIDService()
+        self.graph_merge_service = GraphMergeService(
+            neo4j_client=self.neo4j,
+            deterministic_id_service=self.deterministic_id_service
+        )
         self.document_service = document_service
         self.decision_atom_extractor = decision_atom_extractor or DecisionAtomExtractor()
         self.enhanced_loi_extractor = EnhancedLOIExtractor(
@@ -113,15 +131,36 @@ class AutonomousGraphBuilder:
         # NEW: Advanced node extractor for missing node types
         self.advanced_node_extractor = AdvancedNodeExtractor(neo4j_client=self.neo4j)
         
+        # NEW: SPA module extractor for specialized SPA nodes
+        self.spa_module_extractor = SPAModuleExtractor()
+        
+        # NEW: Schema-guided extractor for few-shot learning
+        self.schema_guided_extractor = SchemaGuidedExtractor() if USE_SCHEMA_GUIDED_EXTRACTION else None
+        if self.schema_guided_extractor:
+            logger.info("Schema-guided extraction enabled - will use learned schemas from reference SPAs")
+        else:
+            logger.info("Schema-guided extraction disabled - using generic extraction only")
+        
         # Hybrid graph builder for enhanced extraction
         self.hybrid_builder = None  # Will be initialized when needed
         
         # Node promotion service for promoting DefinedTerms to specific types
         self.node_promotion = NodePromotionService(neo4j_client=self.neo4j)
         
-        # Party relationship enhancer for Seller/Buyer relationships
-        self.party_enhancer = PartyRelationshipEnhancer(neo4j_client=self.neo4j)
+        # PHASE 2.1: Edge property inferencer for semantic edge properties
+        self.edge_property_inferencer = EdgePropertyInferencer()
         
+        # Graph enhancement service (includes party relationship enhancement)
+        # Must be after edge_property_inferencer is initialized
+        self.graph_enhancement = GraphEnhancementService(
+            neo4j_client=self.neo4j,
+            edge_property_inferencer=self.edge_property_inferencer
+        )
+        
+        # NEW: Party name enrichment service (links actual company names to Seller/Buyer roles)
+        self.party_name_enrichment = PartyNameEnrichmentService(
+            neo4j_client=self.neo4j
+        )
         
         # NEW: Ontology-level obligation creator
         self.ontology_obligation_creator = OntologyObligationCreator(neo4j_client=self.neo4j)
@@ -155,6 +194,44 @@ class AutonomousGraphBuilder:
         except Exception as e:
             logger.warning(f"Could not initialize embedding service: {e}. Vector search will be disabled.")
             self.embedding_service = None
+        
+        # Graph Layers Service for ClauseTemplate and PolicyRule management
+        self.graph_layers_service = GraphLayersService(neo4j_client=self.neo4j)
+        
+        # Policy Engine for automatic policy evaluation
+        self.policy_engine = PolicyEngine()
+        
+        # Clause Template Creator for automatic template generation
+        try:
+            from services.ontology.clause_template_creator import ClauseTemplateCreator
+            self.clause_template_creator = ClauseTemplateCreator(neo4j_client=self.neo4j)
+        except ImportError:
+            logger.warning("ClauseTemplateCreator not available")
+            self.clause_template_creator = None
+        
+        # Missing Node Extractor for PartyRole, Right, ApprovalConsent, Threshold, Risk
+        try:
+            from services.ontology.missing_node_extractor import MissingNodeExtractor
+            self.missing_node_extractor = MissingNodeExtractor(neo4j_client=self.neo4j)
+        except ImportError:
+            logger.warning("MissingNodeExtractor not available")
+            self.missing_node_extractor = None
+        
+        # Missing Edge Creator for GOVERNS, APPLIES_TO, SATISFIED_BY, DISCLOSED_IN, etc.
+        try:
+            from services.ontology.missing_edge_creator import MissingEdgeCreator
+            self.missing_edge_creator = MissingEdgeCreator(neo4j_client=self.neo4j)
+        except ImportError:
+            logger.warning("MissingEdgeCreator not available")
+            self.missing_edge_creator = None
+        
+        # Clause Template Creator for automatic template generation
+        from services.ontology.clause_template_creator import ClauseTemplateCreator
+        self.clause_template_creator = ClauseTemplateCreator(neo4j_client=self.neo4j)
+        
+        # Missing Node Extractor for PartyRole, Right, ApprovalConsent, Threshold, Risk
+        from services.ontology.missing_node_extractor import MissingNodeExtractor
+        self.missing_node_extractor = MissingNodeExtractor(neo4j_client=self.neo4j)
         
         # OPTIMIZATION: Extraction cache for similar clauses (keyed by content hash)
         self._extraction_cache = {}
@@ -240,8 +317,24 @@ class AutonomousGraphBuilder:
             "document_id": document.id,
             "clauses_created": 0,
             "decision_atoms_created": 0,
-            "node_count_by_step": {}  # Track node count at each step
+            "node_count_by_step": {},  # Track node count at each step
+            "draft_graph_nodes": 0,
+            "draft_graph_edges": 0,
+            "committed_to_matter_graph": False
         }
+        
+        # Create Draft Graph for staging (if enabled via feature flag)
+        use_draft_graph = os.getenv('USE_DRAFT_GRAPH', 'false').lower() == 'true'
+        draft_graph = None
+        if use_draft_graph:
+            draft_graph = self.draft_graph_service.create_draft_graph(
+                document_id=document.id,
+                matter_id=matter_id,
+                metadata={"source": "graph_builder", "document_title": document.title}
+            )
+            logger.info(f"Created Draft Graph for document: {document.id} (Draft Graph workflow enabled)")
+        else:
+            logger.debug("Draft Graph workflow disabled - writing directly to Matter Graph")
         
         # Helper to get current node count
         def get_node_count():
@@ -385,6 +478,81 @@ class AutonomousGraphBuilder:
             clauses = sorted(clauses, key=clause_priority)
             logger.info(f"Prioritized clauses - processing definitions section first")
             
+            # Step 3.4: Schema-guided extraction (if enabled and schema available)
+            schema_extraction_results = None
+            if self.schema_guided_extractor and USE_SCHEMA_GUIDED_EXTRACTION:
+                try:
+                    logger.info("Running schema-guided extraction...")
+                    # Schema is for extracting from LOI documents (maps LOI → SPA entities)
+                    # Use document_type if available, otherwise default to "LOI"
+                    extraction_document_type = document_type or "LOI"
+                    schema_extraction_results = self.schema_guided_extractor.extract_with_schema(
+                        document_content=document.content,
+                        document_type=extraction_document_type
+                    )
+                    
+                    if schema_extraction_results and schema_extraction_results.get("extraction_method") == "schema_guided":
+                        logger.info(f"✓ Schema-guided extraction completed: {len(schema_extraction_results.get('entities', {}))} entities extracted")
+                        logger.info(f"  Schema version: {schema_extraction_results.get('schema_version')}")
+                        
+                        # Create nodes from schema-extracted entities
+                        schema_nodes_created = self._create_nodes_from_schema_extraction(
+                            schema_results=schema_extraction_results,
+                            document_id=document.id,
+                            matter_id=matter_id,
+                            tenant_id=document.tenant_id,
+                            document_type=document_type
+                        )
+                        summary["schema_extraction"] = {
+                            "entities_extracted": len(schema_extraction_results.get('entities', {})),
+                            "nodes_created": schema_nodes_created,
+                            "schema_version": schema_extraction_results.get('schema_version'),
+                            "extraction_method": "schema_guided"
+                        }
+                        logger.info(f"Created {schema_nodes_created} nodes from schema-guided extraction")
+                    else:
+                        logger.info("Schema-guided extraction fell back to generic extraction (schema not available)")
+                except Exception as e:
+                    logger.warning(f"Schema-guided extraction failed (continuing with generic extraction): {e}")
+                    import traceback
+                    traceback.print_exc()
+            
+            # Step 3.5: Enhanced document structure extraction (for all document types)
+            # Extract all definitions, schedules, warranties, economic terms, conditions
+            # Works for both LOI and SPA documents (generic, not hardcoded)
+            try:
+                logger.info(f"Running enhanced document structure extraction for {document_type or 'unknown'} document...")
+                doc_parser = EnhancedSPAParser(document.content, document_type=document_type)
+                parsed_data = doc_parser.parse_all()
+                
+                # Create nodes for all extracted components
+                enhanced_nodes_created = self._create_nodes_from_document_parsing(
+                    parsed_data=parsed_data,
+                    document_id=document.id,
+                    matter_id=matter_id,
+                    tenant_id=document.tenant_id
+                )
+                
+                summary["enhanced_document_extraction"] = {
+                    "definitions_extracted": len(parsed_data.get('definitions', [])),
+                    "schedules_extracted": len(parsed_data.get('schedules', [])),
+                    "warranties_extracted": len(parsed_data.get('warranties', [])),
+                    "economic_terms_extracted": len(parsed_data.get('economic_terms', [])),
+                    "conditions_extracted": len(parsed_data.get('conditions', [])),
+                    "nodes_created": enhanced_nodes_created,
+                    "document_type": parsed_data.get('document_type', document_type)
+                }
+                logger.info(f"Enhanced document extraction complete: {enhanced_nodes_created} nodes created "
+                          f"({parsed_data.get('definitions_extracted', 0)} definitions, "
+                          f"{parsed_data.get('schedules_extracted', 0)} schedules, "
+                          f"{parsed_data.get('warranties_extracted', 0)} warranties, "
+                          f"{parsed_data.get('economic_terms_extracted', 0)} economic terms, "
+                          f"{parsed_data.get('conditions_extracted', 0)} conditions)")
+            except Exception as e:
+                logger.warning(f"Enhanced document extraction failed (continuing): {e}")
+                import traceback
+                traceback.print_exc()
+            
             # Step 4: Create Clause nodes and extract Decision Atoms
             clause_nodes = []
             all_decision_atoms = []
@@ -413,7 +581,7 @@ class AutonomousGraphBuilder:
                     clauses=clauses,
                     document=document,
                     matter_id=matter_id,
-                    document_type=document.document_type if hasattr(document, 'document_type') else None,
+                    document_type=document_type,  # Use document_type from metadata (already extracted above)
                     max_workers=max_workers
                 )
                 
@@ -442,12 +610,14 @@ class AutonomousGraphBuilder:
                 for clause in clauses:
                     clauses_list.append(clause)
                     # Create Clause node in Neo4j
+                    clause_content = clause.content[:5000]  # Limit content length for storage
                     clause_props = {
                         "id": clause.id,
                         "clause_id": clause.id,
                         "title": clause.title,
                         "clause_type": clause.clause_type,
-                        "content": clause.content[:5000],  # Limit content length
+                        "content": clause_content,
+                        "description": f"{clause.title}\n\n{clause_content[:2000]}{'...' if len(clause.content) > 2000 else ''}",  # Description with content preview
                         "document_id": document.id,
                         "version_number": 1,
                         "status": "draft",
@@ -478,13 +648,19 @@ class AutonomousGraphBuilder:
                     })
                     
                     # Collect DOCUMENT_HAS_CLAUSE relationship for batch creation
+                    # PHASE 2.1: Add semantic edge properties
+                    edge_props = self.edge_property_inferencer.infer_all_properties(
+                        edge_type=EdgeType.DOCUMENT_HAS_CLAUSE,
+                        source_node_type=NodeType.DOCUMENT,
+                        target_node_type=NodeType.CLAUSE
+                    )
                     relationships_to_create.append({
                         "source_id": document.id,
                         "target_id": clause.id,
                         "edge_type": EdgeType.DOCUMENT_HAS_CLAUSE,
                         "source_label": NodeType.DOCUMENT,
                         "target_label": NodeType.CLAUSE,
-                        "properties": {}
+                        "properties": edge_props  # Include semantic properties
                     })
                     
                     # OPTIMIZATION: Collect embedding tasks for batch/parallel processing
@@ -515,11 +691,18 @@ class AutonomousGraphBuilder:
                                     continue
                                 
                                 # Apply filtering before creating DefinedTerm
+                                doc_type_1 = document.metadata.get("classified_type") or ""
+                                doc_type_2 = document.metadata.get("document_type") or ""
+                                # Safe None checks before calling .lower()
+                                doc_type_1 = doc_type_1 if doc_type_1 is not None else ""
+                                doc_type_2 = doc_type_2 if doc_type_2 is not None else ""
+                                document_type = (doc_type_1.lower() if doc_type_1 else "") or (doc_type_2.lower() if doc_type_2 else "")
                                 should_create, canonical_name = self._should_create_ontology_node(
                                     node_name=term_name,
                                     node_type=NodeType.DEFINED_TERM,
                                     document_id=document.id,
-                                    matter_id=matter_id
+                                    matter_id=matter_id,
+                                    document_type=document_type
                                 )
                                 
                                 if not should_create:
@@ -536,13 +719,24 @@ class AutonomousGraphBuilder:
                                 
                                 # Prepare DefinedTerm properties (with ID for relationships)
                                 term_id = term.get("id", str(uuid.uuid4()))
+                                
+                                # PHASE 1.4: Enhanced evidence tracking
+                                evidence_text = definition[:500] if definition else ""
+                                evidence_first_10, evidence_last_5 = self._format_evidence_text(evidence_text)
+                                referential_usage_count = self._count_references_in_document(term_name, document.content)
+                                
                                 term_props = {
                                     "id": term_id,
                                     "name": term_name,
                                     "definition": definition,
                                     "definition_source_clause": clause.id,
                                     "page_number": clause.start_page if hasattr(clause, 'start_page') and clause.start_page else None,
-                                    "evidence_text": definition[:500] if definition else "",
+                                    "evidence_text": evidence_text,
+                                    "evidence_text_first_10_words": evidence_first_10,
+                                    "evidence_text_last_5_words": evidence_last_5,
+                                    "referential_usage_count": referential_usage_count,
+                                    "critical_importance": self._classify_importance(term_name, referential_usage_count),
+                                    "extraction_method": "explicit",
                                     "document_id": document.id,
                                     "matter_id": matter_id,
                                     "tenant_id": document.tenant_id,
@@ -573,13 +767,19 @@ class AutonomousGraphBuilder:
                                 })
                                 
                                 # Collect relationship for batch creation (DEFINED_IN: DefinedTerm -> Clause)
+                                # PHASE 2.1: Add semantic edge properties
+                                edge_props = self.edge_property_inferencer.infer_all_properties(
+                                    edge_type=EdgeType.DEFINED_IN,
+                                    source_node_type=NodeType.DEFINED_TERM,
+                                    target_node_type=NodeType.CLAUSE
+                                )
                                 relationships_to_create.append({
                                     "source_id": term_id,
                                     "target_id": clause.id,
                                     "edge_type": EdgeType.DEFINED_IN,
                                     "source_label": NodeType.DEFINED_TERM,
                                     "target_label": NodeType.CLAUSE,
-                                    "properties": {}
+                                    "properties": edge_props  # Include semantic properties
                                 })
                                 
                                 logger.debug(f"✅ Collected DefinedTerm for batch: {term_name[:50]}")
@@ -593,18 +793,27 @@ class AutonomousGraphBuilder:
                     
                     # Dynamic node extraction using template extractor (with caching)
                     try:
+                        # Get document_type from metadata (not from document.document_type attribute)
+                        doc_type_1 = document.metadata.get("classified_type") or ""
+                        doc_type_2 = document.metadata.get("document_type") or ""
+                        doc_type_1 = doc_type_1 if doc_type_1 is not None else ""
+                        doc_type_2 = doc_type_2 if doc_type_2 is not None else ""
+                        extraction_doc_type = (doc_type_1.lower() if doc_type_1 else "") or (doc_type_2.lower() if doc_type_2 else "") or None
+                        
                         dynamic_nodes = self._extract_dynamic_nodes_from_clause_cached(
                             clause=clause,
                             document=document,
-                            document_type=document.document_type if hasattr(document, 'document_type') else None
+                            document_type=extraction_doc_type
                         )
                         if dynamic_nodes:
+                            # Use the same document_type we extracted above (reuse extraction_doc_type)
                             created_count = self._create_dynamic_nodes(
                                 nodes=dynamic_nodes,
                                 clause_id=clause.id,
                                 document_id=document.id,
                                 summary=summary,
-                                matter_id=matter_id
+                                matter_id=matter_id,
+                                document_type=extraction_doc_type
                             )
                             
                             # NEW: Add dynamic nodes to extracted nodes collection and create relationships
@@ -685,12 +894,19 @@ class AutonomousGraphBuilder:
                                 logger.debug(f"⏭️ Skipped Obligation '{obligation_name}' - name too short")
                                 continue
                             
+                            doc_type_1 = document.metadata.get("classified_type") or ""
+                            doc_type_2 = document.metadata.get("document_type") or ""
+                            # Safe None checks before calling .lower()
+                            doc_type_1 = doc_type_1 if doc_type_1 is not None else ""
+                            doc_type_2 = doc_type_2 if doc_type_2 is not None else ""
+                            document_type = (doc_type_1.lower() if doc_type_1 else "") or (doc_type_2.lower() if doc_type_2 else "")
                             should_create, canonical_name = self._should_create_ontology_node(
                                 node_name=obligation_name,
                                 node_type=NodeType.OBLIGATION,
                                 document_id=document.id,
                                 matter_id=matter_id,
-                                node_props=obligation
+                                node_props=obligation,
+                                document_type=document_type
                             )
                             
                             if not should_create:
@@ -760,12 +976,19 @@ class AutonomousGraphBuilder:
                                 logger.debug(f"⏭️ Skipped LegalConcept '{concept_name}' - name too short")
                                 continue
                             
+                            doc_type_1 = document.metadata.get("classified_type") or ""
+                            doc_type_2 = document.metadata.get("document_type") or ""
+                            # Safe None checks before calling .lower()
+                            doc_type_1 = doc_type_1 if doc_type_1 is not None else ""
+                            doc_type_2 = doc_type_2 if doc_type_2 is not None else ""
+                            document_type = (doc_type_1.lower() if doc_type_1 else "") or (doc_type_2.lower() if doc_type_2 else "")
                             should_create, canonical_name = self._should_create_ontology_node(
                                 node_name=concept_name,
                                 node_type=NodeType.LEGAL_CONCEPT,
                                 document_id=document.id,
                                 matter_id=matter_id,
-                                node_props=concept
+                                node_props=concept,
+                                document_type=document_type
                             )
                             
                             if not should_create:
@@ -840,12 +1063,19 @@ class AutonomousGraphBuilder:
                             continue
                         
                         # Apply filtering before adding to batch
+                        doc_type_1 = document.metadata.get("classified_type") or ""
+                        doc_type_2 = document.metadata.get("document_type") or ""
+                        # Safe None checks before calling .lower()
+                        doc_type_1 = doc_type_1 if doc_type_1 is not None else ""
+                        doc_type_2 = doc_type_2 if doc_type_2 is not None else ""
+                        document_type = (doc_type_1.lower() if doc_type_1 else "") or (doc_type_2.lower() if doc_type_2 else "")
                         should_create, canonical_name = self._should_create_ontology_node(
                             node_name=concept_name,
                             node_type=NodeType.LEGAL_CONCEPT,
                             document_id=document.id,
                             matter_id=matter_id,
-                            node_props=concept
+                            node_props=concept,
+                            document_type=document_type
                         )
                         
                         if not should_create:
@@ -1007,7 +1237,8 @@ class AutonomousGraphBuilder:
                 )
                 
                 # ENHANCED: For LOI documents, extract additional implicit terms and schedule references
-                is_loi = document_type and "loi" in document_type.lower()
+                doc_type_str = (document_type or "").lower() if document_type else ""
+                is_loi = doc_type_str and ("loi" in doc_type_str or "letter of intent" in doc_type_str)
                 if is_loi:
                     logger.info("Detected LOI document - running enhanced extraction for implicit terms and schedule references")
                     try:
@@ -1123,7 +1354,8 @@ class AutonomousGraphBuilder:
                         atom_props = self._prepare_decision_atom_properties(
                             atom=atom,
                             document_id=document.id,
-                            matter_id=matter_id
+                            matter_id=matter_id,
+                            document=document
                         )
                         
                         decision_atom_nodes_to_create.append({
@@ -1207,6 +1439,172 @@ class AutonomousGraphBuilder:
                     batch_created = self.neo4j.batch_create_relationships(relationships_to_create, batch_size=100)
                     summary["edges_created"] += batch_created
                     logger.info(f"Batch created {batch_created} Decision Atom relationships")
+                
+                # AUTOMATIC POLICY EVALUATION: Evaluate DecisionAtoms against policies
+                if all_decision_atoms:
+                    try:
+                        logger.info(f"Evaluating {len(all_decision_atoms)} Decision Atoms against policies...")
+                        
+                        # Get tenant_id from document
+                        tenant_id = document.tenant_id if hasattr(document, 'tenant_id') else "default"
+                        
+                        # Get industry from DecisionAtoms if available
+                        industry = None
+                        for atom in all_decision_atoms:
+                            if atom.name == "industry" and atom.value:
+                                industry = str(atom.value)
+                                break
+                        
+                        # Get deal size from DecisionAtoms if available
+                        deal_size = None
+                        for atom in all_decision_atoms:
+                            if atom.name in ["purchase_price", "deal_size"] and atom.value:
+                                try:
+                                    deal_size = float(str(atom.value).replace(',', '').replace('$', ''))
+                                    break
+                                except:
+                                    pass
+                        
+                        # Get policy rules from GraphLayersService
+                        policy_rules = self.graph_layers_service.get_policies_for_tenant(tenant_id)
+                        
+                        # If no policy rules exist, create default PolicyRule nodes
+                        if not policy_rules:
+                            logger.info("No PolicyRule nodes found, creating default policy rules...")
+                            from services.ontology.policy_engine import PolicyRule as PolicyRuleData
+                            
+                            default_policies = self.policy_engine._get_default_policies()
+                            for policy_rule_data in default_policies:
+                                # Create PolicyRule node in graph
+                                from services.ontology.graph_layers_service import PolicyRule as GraphPolicyRule
+                                graph_policy_rule = GraphPolicyRule(
+                                    rule_id=policy_rule_data.policy_id,
+                                    rule_name=f"Policy {policy_rule_data.policy_id}",
+                                    description=policy_rule_data.description or policy_rule_data.condition_expression,
+                                    rule_expression=policy_rule_data.condition_expression,
+                                    scope=policy_rule_data.scope,
+                                    tenant_id=policy_rule_data.tenant_id,
+                                    severity=policy_rule_data.severity,
+                                    fallback_clause=policy_rule_data.suggested_fix
+                                )
+                                self.graph_layers_service.create_policy_rule(graph_policy_rule)
+                                logger.debug(f"Created PolicyRule node: {policy_rule_data.policy_id}")
+                            
+                            # Re-fetch policy rules
+                            policy_rules = self.graph_layers_service.get_policies_for_tenant(tenant_id)
+                        
+                        # Evaluate policies
+                        violations = self.policy_engine.evaluate_policy(
+                            decision_atoms=all_decision_atoms,
+                            policy_rules=policy_rules if policy_rules else None,
+                            industry=industry,
+                            deal_size=deal_size,
+                            tenant_id=tenant_id
+                        )
+                        
+                        # Create PolicyEvaluation nodes and edges for violations
+                        if violations:
+                            logger.warning(f"Found {len(violations)} policy violations")
+                            for violation in violations:
+                                try:
+                                    # Find the DecisionAtom that violated the policy
+                                    violating_atom = next(
+                                        (a for a in all_decision_atoms if a.name == violation.decision_atom_name),
+                                        None
+                                    )
+                                    
+                                    if violating_atom:
+                                        # Create PolicyEvaluation node
+                                        evaluation_id = f"eval_{violating_atom.atom_id}_{violation.policy_id}"
+                                        eval_props = {
+                                            "evaluation_id": evaluation_id,
+                                            "rule_id": violation.policy_id,
+                                            "decision_atom_id": violating_atom.atom_id,
+                                            "clause_id": violating_atom.clause_id,
+                                            "passed": False,
+                                            "message": violation.message,
+                                            "suggested_fallback": violation.suggested_fix,
+                                            "severity": violation.severity,
+                                            "document_id": document.id,
+                                            "matter_id": matter_id,
+                                            "tenant_id": tenant_id,
+                                            "created_at": datetime.now().isoformat(),
+                                            "updated_at": datetime.now().isoformat()
+                                        }
+                                        
+                                        self.neo4j.create_node(NodeType.POLICY_EVALUATION, eval_props)
+                                        
+                                        # Create PolicyDecision node (outcome of evaluation)
+                                        decision_id = f"decision_{evaluation_id}"
+                                        decision_props = {
+                                            "id": decision_id,
+                                            "decision_id": decision_id,
+                                            "decision_type": "reject" if violation.severity == "error" else "flag",
+                                            "rationale": violation.message,
+                                            "policy_rule_id": violation.policy_id,
+                                            "policy_evaluation_id": evaluation_id,
+                                            "decision_maker": "system",
+                                            "document_id": document.id,
+                                            "matter_id": matter_id,
+                                            "tenant_id": tenant_id,
+                                            "created_at": datetime.now().isoformat(),
+                                            "updated_at": datetime.now().isoformat()
+                                        }
+                                        self.neo4j.create_node(NodeType.POLICY_DECISION, decision_props)
+                                        
+                                        # Create EVALUATED_BY edge: DecisionAtom -> PolicyRule
+                                        # Find PolicyRule node by rule_id
+                                        policy_rule_query = """
+                                        MATCH (pr:PolicyRule {rule_id: $rule_id})
+                                        RETURN pr.rule_id as rule_id
+                                        LIMIT 1
+                                        """
+                                        policy_rule_result = self.neo4j.query(
+                                            policy_rule_query,
+                                            {"rule_id": violation.policy_id}
+                                        )
+                                        
+                                        if policy_rule_result:
+                                            policy_rule_id = violation.policy_id  # Use rule_id as node identifier
+                                            self.neo4j.create_relationship(
+                                                source_id=violating_atom.atom_id,
+                                                target_id=policy_rule_id,
+                                                edge_type=EdgeType.EVALUATED_BY,
+                                                source_label=NodeType.DECISION_ATOM,
+                                                target_label=NodeType.POLICY_RULE,
+                                                properties={"evaluation_id": evaluation_id}
+                                            )
+                                        
+                                        # Create RESULTS_IN edge: PolicyEvaluation -> PolicyDecision
+                                        self.neo4j.create_relationship(
+                                            source_id=evaluation_id,
+                                            target_id=decision_id,
+                                            edge_type=EdgeType.RESULTS_IN,
+                                            source_label=NodeType.POLICY_EVALUATION,
+                                            target_label=NodeType.POLICY_DECISION,
+                                            properties={}
+                                        )
+                                        
+                                        # Create RESULTS_IN edge: DecisionAtom -> PolicyEvaluation (for tracking)
+                                        self.neo4j.create_relationship(
+                                            source_id=violating_atom.atom_id,
+                                            target_id=evaluation_id,
+                                            edge_type=EdgeType.RESULTS_IN,
+                                            source_label=NodeType.DECISION_ATOM,
+                                            target_label=NodeType.POLICY_EVALUATION,
+                                            properties={}
+                                        )
+                                        
+                                        logger.debug(f"Created PolicyEvaluation and PolicyDecision for violation: {violation.policy_id} on {violation.decision_atom_name}")
+                                except Exception as e:
+                                    logger.warning(f"Error creating PolicyEvaluation for violation: {e}")
+                        else:
+                            logger.info("All Decision Atoms passed policy evaluation")
+                        
+                        summary["policy_evaluations"] = len(violations) if violations else 0
+                    except Exception as e:
+                        logger.warning(f"Error during automatic policy evaluation: {e}")
+                        summary["policy_evaluations"] = 0
                         
             except Exception as e:
                 # Never fail on Decision Atom extraction - continue building graph
@@ -1414,6 +1812,89 @@ class AutonomousGraphBuilder:
                 summary["obligation_ontology_created"] = 0
                 summary["obligation_sets_created"] = 0
             
+            # NEW: Stage 4.6 - SPA Module Node Extraction (extract specialized SPA nodes)
+            # Only for LOI/SPA/M&A documents
+            try:
+                doc_type_str = (document.metadata.get("classified_type") or document.metadata.get("document_type") or "").lower()
+                is_spa_doc = any(term in doc_type_str for term in ["loi", "spa", "m&a", "merger", "acquisition", "purchase agreement"])
+                
+                if is_spa_doc:
+                    logger.info("Starting SPA module node extraction...")
+                    spa_modules = self.spa_module_extractor.extract_spa_modules(
+                        document_content=document.content,
+                        document_id=document.id,
+                        matter_id=matter_id,
+                        clauses=clauses_list
+                    )
+                    
+                    # Create SPA module nodes in Neo4j
+                    spa_nodes_created = 0
+                    for module in spa_modules:
+                        try:
+                            node_type = NodeType(module.get("node_type"))
+                            node_name = module.get("name", "Unknown")
+                            node_props = module.get("properties", {})
+                            
+                            # Ensure description is set for better Neo4j viewing
+                            if "description" not in node_props:
+                                if node_type == NodeType.SURVIVAL_PERIOD:
+                                    duration = node_props.get("duration_months", node_props.get("duration_value", "unknown"))
+                                    unit = node_props.get("duration_unit", "months")
+                                    node_props["description"] = f"Survival period of {duration} {unit} for warranties and representations"
+                                elif node_type == NodeType.REPRESENTATIONS_WARRANTIES:
+                                    node_props["description"] = f"Representation and warranty category: {node_name}"
+                                elif node_type == NodeType.CONSIDERATION:
+                                    node_props["description"] = f"Purchase price and consideration mechanics: {node_name}"
+                                else:
+                                    node_props["description"] = f"SPA module node: {node_name}"
+                            
+                            node_props.update({
+                                "document_id": document.id,
+                                "matter_id": matter_id,
+                                "name": node_name
+                            })
+                            
+                            # Generate deterministic ID
+                            node_id = self.deterministic_id_service.generate_node_id(
+                                node_type=node_type,
+                                properties=node_props
+                            )
+                            node_props["id"] = node_id
+                            
+                            # Create node in Neo4j
+                            with self.neo4j.driver.session() as session:
+                                labels = [node_type.value]
+                                query = f"""
+                                MERGE (n:{':'.join(labels)} {{id: $id}})
+                                SET n += $props
+                                RETURN n.id as id
+                                """
+                                result = session.run(query, {"id": node_id, "props": node_props})
+                                if result.single():
+                                    spa_nodes_created += 1
+                                    logger.debug(f"Created SPA module node: {node_name} ({node_type.value})")
+                                    
+                                    # Create relationship to Document
+                                    rel_query = """
+                                    MATCH (d:Document {id: $doc_id})
+                                    MATCH (n {id: $node_id})
+                                    MERGE (d)-[:DOCUMENT_HAS_NODE]->(n)
+                                    """
+                                    session.run(rel_query, {"doc_id": document.id, "node_id": node_id})
+                                    
+                        except Exception as e:
+                            logger.warning(f"Error creating SPA module node {module.get('name')}: {e}")
+                            continue
+                    
+                    summary["spa_modules_created"] = spa_nodes_created
+                    logger.info(f"SPA module extraction complete: {spa_nodes_created} nodes created")
+                else:
+                    summary["spa_modules_created"] = 0
+                    logger.debug(f"Skipping SPA module extraction (document type: {doc_type_str})")
+            except Exception as e:
+                logger.warning(f"SPA module extraction failed (continuing): {e}")
+                summary["spa_modules_created"] = 0
+            
             # NEW: Stage 4.65 - Critical Node Extraction (extract specific nodes from reference ontology)
             # Skip in fast mode to save time (saves ~10-15s with minimal accuracy impact)
             if not FAST_MODE:
@@ -1447,11 +1928,27 @@ class AutonomousGraphBuilder:
                 logger.info("Skipping critical node extraction (FAST_MODE enabled)")
                 summary["critical_nodes_extracted"] = 0
             
+            # NEW: Stage 4.7 - Party Name Enrichment (link actual company names to Seller/Buyer roles)
+            try:
+                if summary.get('nodes_promoted_to_party', 0) > 0:
+                    logger.info("Starting party name enrichment...")
+                    enrichment_summary = self.party_name_enrichment.enrich_party_names(
+                        document_id=document.id,
+                        document_content=document.content if hasattr(document, 'content') else None
+                    )
+                    
+                    summary["parties_enriched"] = enrichment_summary.get("parties_enriched", 0)
+                    summary["party_names_linked"] = enrichment_summary.get("names_linked", 0)
+                    
+                    logger.info(f"Party name enrichment complete: {summary['parties_enriched']} parties enriched, {summary['party_names_linked']} names linked")
+            except Exception as e:
+                logger.warning(f"Party name enrichment failed (continuing): {e}")
+            
             # NEW: Stage 4.75 - Party Relationship Enhancement (Seller/Buyer specific relationships)
             try:
                 if summary.get('nodes_promoted_to_party', 0) > 0:
                     logger.info("Starting party relationship enhancement...")
-                    party_rels_summary = self.party_enhancer.enhance_party_relationships(document.id)
+                    party_rels_summary = self.graph_enhancement.enhance_party_relationships(document.id)
                     
                     summary["party_relationships_created"] = party_rels_summary.get("total_created", 0)
                     summary["party_to_obligation"] = party_rels_summary.get("party_to_obligation", 0)
@@ -1487,7 +1984,103 @@ class AutonomousGraphBuilder:
             # in the hybrid enhancement stage, which is document-type agnostic and works for
             # all document types (M&A, Venture Capital, Commercial, Employment, etc.)
             
-            # NEW: Stage 4.85 - Ontology-Level Obligation Creation (PaymentObligation, TransferObligation)
+            # NEW: Stage 4.82 - Evidence Node Creation (for extraction provenance)
+            try:
+                logger.info("Creating Evidence nodes for extraction provenance...")
+                evidence_summary = self._create_evidence_nodes(
+                    document_id=document.id,
+                    matter_id=matter_id,
+                    clauses=clauses_list
+                )
+                summary["evidence_nodes_created"] = evidence_summary.get("created", 0)
+                logger.info(f"Evidence node creation complete: {summary['evidence_nodes_created']} nodes")
+            except Exception as e:
+                logger.warning(f"Evidence node creation failed (continuing): {e}")
+                summary["evidence_nodes_created"] = 0
+            
+            # NEW: Stage 4.83 - ClauseTemplate Creation (Clause Graph)
+            if self.clause_template_creator:
+                try:
+                    logger.info("Creating ClauseTemplate nodes from extracted clauses...")
+                    template_summary = self.clause_template_creator.create_templates_from_clauses(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    summary["clause_templates_created"] = template_summary.get("templates_created", 0)
+                    summary["clause_templates_updated"] = template_summary.get("templates_updated", 0)
+                    logger.info(f"ClauseTemplate creation complete: {summary['clause_templates_created']} created, {summary['clause_templates_updated']} updated")
+                except Exception as e:
+                    logger.warning(f"ClauseTemplate creation failed (continuing): {e}")
+                    summary["clause_templates_created"] = 0
+            else:
+                summary["clause_templates_created"] = 0
+            
+            # NEW: Stage 4.84 - Missing Node Types Extraction
+            if self.missing_node_extractor:
+                try:
+                    logger.info("Extracting missing node types (PartyRole, Right, ApprovalConsent, Threshold, Risk)...")
+                    missing_nodes_summary = {}
+                    
+                    # Extract PartyRole nodes
+                    party_role_summary = self.missing_node_extractor.extract_party_roles(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    missing_nodes_summary["party_roles"] = party_role_summary.get("party_roles_created", 0)
+                    
+                    # Extract Right nodes
+                    right_summary = self.missing_node_extractor.extract_rights(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    missing_nodes_summary["rights"] = right_summary.get("rights_created", 0)
+                    
+                    # Extract ApprovalConsent nodes
+                    approval_summary = self.missing_node_extractor.extract_approval_consents(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    missing_nodes_summary["approvals"] = approval_summary.get("approvals_created", 0)
+                    
+                    # Extract Threshold nodes
+                    threshold_summary = self.missing_node_extractor.extract_thresholds(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    missing_nodes_summary["thresholds"] = threshold_summary.get("thresholds_created", 0)
+                    
+                    # Extract Risk nodes
+                    risk_summary = self.missing_node_extractor.extract_risks(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    missing_nodes_summary["risks"] = risk_summary.get("risks_created", 0)
+                    
+                    summary["missing_nodes"] = missing_nodes_summary
+                    logger.info(f"Missing node types extraction complete: {missing_nodes_summary}")
+                except Exception as e:
+                    logger.warning(f"Missing node types extraction failed (continuing): {e}")
+                    summary["missing_nodes"] = {}
+            else:
+                summary["missing_nodes"] = {}
+            
+            # NEW: Stage 4.85 - Missing Edge Types Creation
+            if self.missing_edge_creator:
+                try:
+                    logger.info("Creating missing edge types (GOVERNS, APPLIES_TO, SATISFIED_BY, DISCLOSED_IN, etc.)...")
+                    missing_edges_summary = self.missing_edge_creator.create_all_missing_edges(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    summary["missing_edges"] = missing_edges_summary
+                    logger.info(f"Missing edge types creation complete: {missing_edges_summary}")
+                except Exception as e:
+                    logger.warning(f"Missing edge types creation failed (continuing): {e}")
+                    summary["missing_edges"] = {}
+            else:
+                summary["missing_edges"] = {}
+            
+            # NEW: Stage 4.86 - Ontology-Level Obligation Creation (PaymentObligation, TransferObligation)
             # Skip in fast mode to save time (saves ~5-10s with minimal accuracy impact)
             if not FAST_MODE:
                 try:
@@ -1533,6 +2126,85 @@ class AutonomousGraphBuilder:
                 summary["obligation_sets_created"] = 0
                 summary["obligations_grouped"] = 0
             
+            # PHASE 2.2: Build temporal and causal chains
+            if not FAST_MODE:
+                try:
+                    logger.info("Building temporal and causal chains...")
+                    temporal_summary = self.build_temporal_chains(document.id, matter_id)
+                    summary["temporal_chains"] = temporal_summary.get("total_chains", 0)
+                    summary["pre_closing_chains"] = temporal_summary.get("pre_closing_chains", 0)
+                    summary["at_closing_chains"] = temporal_summary.get("at_closing_chains", 0)
+                    summary["post_closing_chains"] = temporal_summary.get("post_closing_chains", 0)
+                    summary["covenant_terminations"] = temporal_summary.get("covenant_terminations", 0)
+                    logger.info(f"Temporal chains built: {summary['temporal_chains']} chains")
+                except Exception as e:
+                    logger.warning(f"Temporal chain building failed (continuing): {e}")
+            else:
+                logger.info("Skipping temporal chain building (FAST_MODE enabled)")
+                summary["temporal_chains"] = 0
+            
+            # PHASE 2.3: Build economic calculation graph
+            if not FAST_MODE:
+                try:
+                    logger.info("Building economic calculation graph...")
+                    economic_summary = self.build_economic_calculation_graph(document.id, matter_id)
+                    summary["economic_calculation_links"] = economic_summary.get("total_relationships", 0)
+                    summary["calculated_from_links"] = economic_summary.get("calculated_from_relationships", 0)
+                    summary["purchase_price_links"] = economic_summary.get("included_in_relationships", 0)
+                    summary["adjustment_links"] = economic_summary.get("governed_by_relationships", 0)
+                    logger.info(f"Economic calculation graph built: {summary['economic_calculation_links']} links "
+                              f"(CalculatedFrom: {summary['calculated_from_links']})")
+                except Exception as e:
+                    logger.warning(f"Economic calculation graph building failed (continuing): {e}")
+            else:
+                logger.info("Skipping economic calculation graph building (FAST_MODE enabled)")
+                summary["economic_calculation_links"] = 0
+            
+            # COMPREHENSIVE GRAPH ENHANCEMENT: All 6 weeks of improvements
+            # This implements all phases from the comprehensive analysis document
+            if not FAST_MODE:
+                try:
+                    logger.info("=" * 80)
+                    logger.info("Starting Comprehensive Graph Enhancement (All 6 Weeks of Improvements)")
+                    logger.info("=" * 80)
+                    
+                    # Initialize enhancement service
+                    enhancement_service = GraphEnhancementService(
+                        neo4j_client=self.neo4j,
+                        edge_property_inferencer=self.edge_property_inferencer
+                    )
+                    
+                    # Prepare LOI content and atoms for enhancement
+                    loi_content = document.content if hasattr(document, 'content') else None
+                    loi_atoms = {}
+                    if all_decision_atoms:
+                        for atom in all_decision_atoms:
+                            loi_atoms[atom.name] = atom.value
+                    
+                    # Run comprehensive enhancement
+                    enhancement_summary = enhancement_service.enhance_graph_comprehensive(
+                        document_id=document.id,
+                        matter_id=matter_id,
+                        loi_content=loi_content,
+                        loi_atoms=loi_atoms
+                    )
+                    
+                    # Merge enhancement results into summary
+                    summary["graph_enhancement"] = enhancement_summary
+                    summary["enhancement_total_improvements"] = enhancement_summary.get("total_improvements", 0)
+                    
+                    logger.info("=" * 80)
+                    logger.info(f"Comprehensive Graph Enhancement Complete: {summary['enhancement_total_improvements']} total improvements")
+                    logger.info("=" * 80)
+                    
+                except Exception as e:
+                    logger.warning(f"Comprehensive graph enhancement failed (continuing): {e}")
+                    import traceback
+                    traceback.print_exc()
+            else:
+                logger.info("Skipping comprehensive graph enhancement (FAST_MODE enabled)")
+                summary["enhancement_total_improvements"] = 0
+            
             # NEW: Stage 4.95 - Entity Normalization (merge duplicate entities)
             if not FAST_MODE:
                 try:
@@ -1544,6 +2216,28 @@ class AutonomousGraphBuilder:
                     logger.warning(f"Entity normalization failed (continuing): {e}")
             else:
                 summary["entities_normalized"] = 0
+            
+            # NEW: Stage 4.96 - Graph Simplification and Organization (merge duplicates, add descriptions)
+            if not FAST_MODE:
+                try:
+                    logger.info("Starting graph simplification and organization...")
+                    simplify_summary = self.graph_enhancement.simplify_and_organize_graph(
+                        document_id=document.id,
+                        matter_id=matter_id
+                    )
+                    summary["graph_simplified"] = simplify_summary
+                    summary["duplicates_merged"] = simplify_summary.get("duplicates_merged", 0)
+                    summary["descriptions_added"] = simplify_summary.get("descriptions_added", 0)
+                    logger.info(f"Graph simplification complete: {summary['duplicates_merged']} duplicates merged, "
+                              f"{summary['descriptions_added']} descriptions added")
+                except Exception as e:
+                    logger.warning(f"Graph simplification failed (continuing): {e}")
+                    import traceback
+                    traceback.print_exc()
+            else:
+                summary["graph_simplified"] = {}
+                summary["duplicates_merged"] = 0
+                summary["descriptions_added"] = 0
             
             # NEW: Stage 5 - Hybrid Enhancement (LLM-based relationship inference and ontology-aware node creation)
             # Skip in fast mode or if disabled via config (saves ~30s with minimal accuracy impact)
@@ -1799,17 +2493,153 @@ class AutonomousGraphBuilder:
                 summary["structural_nodes_count"] = 0
                 summary["final_node_count"] = summary.get("nodes_created", 0)
             
+            # Commit Draft Graph to Matter Graph if enabled
+            if use_draft_graph and draft_graph:
+                try:
+                    logger.info("Committing Draft Graph to Matter Graph...")
+                    merge_result = self.graph_merge_service.merge_draft_to_matter(
+                        draft_graph=draft_graph,
+                        min_confidence=0.7,
+                        validate=True,
+                        create_versions=True
+                    )
+                    summary["draft_graph_nodes"] = merge_result.get("nodes_created", 0)
+                    summary["draft_graph_edges"] = merge_result.get("edges_created", 0)
+                    summary["committed_to_matter_graph"] = True
+                    logger.info(f"Draft Graph committed: {summary['draft_graph_nodes']} nodes, {summary['draft_graph_edges']} edges")
+                except Exception as e:
+                    logger.error(f"Error committing Draft Graph: {e}", exc_info=True)
+                    summary["draft_graph_error"] = str(e)
+            
             return summary
             
         except Exception as e:
             logger.error(f"Error building graph from document: {e}", exc_info=True)
             return summary
     
+    def _add_standard_attributes(
+        self,
+        props: Dict[str, Any],
+        document: Optional[Document] = None,
+        clause: Optional[Clause] = None,
+        context: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        """
+        Add standard attributes to node properties per Core Ontology.
+        
+        Standard attributes include: jurisdiction, governing_law, effective_date,
+        time_period, currency, negotiability, materiality_qualifier, scope, standard,
+        confidence, source_pointer, version.
+        
+        Args:
+            props: Node properties dictionary
+            document: Optional document for context
+            clause: Optional clause for context
+            context: Optional context dictionary with additional attributes
+        
+        Returns:
+            Updated properties dictionary with standard attributes
+        """
+        # Extract standard attributes from context if provided
+        if context:
+            standard_attrs = [
+                "jurisdiction", "governing_law", "effective_date", "time_period",
+                "currency", "negotiability", "materiality_qualifier", "scope",
+                "standard", "confidence", "source_pointer", "version"
+            ]
+            for attr in standard_attrs:
+                if attr in context and attr not in props:
+                    props[attr] = context[attr]
+        
+        # Extract from document if available
+        if document:
+            if hasattr(document, 'governing_law') and document.governing_law and "governing_law" not in props:
+                props["governing_law"] = document.governing_law
+            if hasattr(document, 'jurisdiction') and document.jurisdiction and "jurisdiction" not in props:
+                props["jurisdiction"] = document.jurisdiction
+            if hasattr(document, 'effective_date') and document.effective_date and "effective_date" not in props:
+                props["effective_date"] = document.effective_date
+            if hasattr(document, 'currency') and document.currency and "currency" not in props:
+                props["currency"] = document.currency
+        
+        # Extract from clause if available
+        if clause:
+            if hasattr(clause, 'source_ref') and clause.source_ref and "source_pointer" not in props:
+                props["source_pointer"] = clause.source_ref
+            if hasattr(clause, 'version_number') and clause.version_number and "version" not in props:
+                props["version"] = str(clause.version_number)
+            
+            # Extract standard attributes from clause content
+            if hasattr(clause, 'content') and clause.content:
+                clause_attrs = self._extract_standard_attributes_from_text(clause.content)
+                for attr, value in clause_attrs.items():
+                    if value and attr not in props:
+                        props[attr] = value
+        
+        # Ensure confidence is set if not present
+        if "confidence" not in props or props.get("confidence") is None:
+            props["confidence"] = props.get("confidence_score", 1.0)
+        
+        return props
+    
+    def _extract_standard_attributes_from_text(
+        self,
+        text: str
+    ) -> Dict[str, Any]:
+        """
+        Extract standard attributes from text using pattern matching.
+        
+        Extracts: negotiability, materiality_qualifier, scope, standard.
+        
+        Args:
+            text: Text to extract from
+        
+        Returns:
+            Dictionary with extracted attributes
+        """
+        attrs = {}
+        text_lower = text.lower()
+        
+        # Extract negotiability (mandatory/preferred/fallback)
+        if re.search(r'\b(must|shall|required|mandatory)\b', text_lower):
+            attrs["negotiability"] = "mandatory"
+        elif re.search(r'\b(preferred|should|recommended)\b', text_lower):
+            attrs["negotiability"] = "preferred"
+        elif re.search(r'\b(may|optional|fallback)\b', text_lower):
+            attrs["negotiability"] = "fallback"
+        
+        # Extract materiality_qualifier (material/MAE/none)
+        if re.search(r'\b(material adverse effect|MAE|material adverse)\b', text_lower, re.IGNORECASE):
+            attrs["materiality_qualifier"] = "MAE"
+        elif re.search(r'\b(material|materially)\b', text_lower):
+            attrs["materiality_qualifier"] = "material"
+        else:
+            attrs["materiality_qualifier"] = "none"
+        
+        # Extract scope (group/affiliates/subsidiaries)
+        if re.search(r'\b(group|affiliated? group)\b', text_lower):
+            attrs["scope"] = "group"
+        elif re.search(r'\b(affiliate|affiliates)\b', text_lower):
+            attrs["scope"] = "affiliates"
+        elif re.search(r'\b(subsidiary|subsidiaries)\b', text_lower):
+            attrs["scope"] = "subsidiaries"
+        
+        # Extract standard (commercially reasonable efforts/best efforts/reasonable efforts)
+        if re.search(r'\b(commercially reasonable efforts?|CRE)\b', text_lower, re.IGNORECASE):
+            attrs["standard"] = "commercially reasonable efforts"
+        elif re.search(r'\b(best efforts?)\b', text_lower):
+            attrs["standard"] = "best efforts"
+        elif re.search(r'\b(reasonable efforts?)\b', text_lower):
+            attrs["standard"] = "reasonable efforts"
+        
+        return attrs
+    
     def _prepare_decision_atom_properties(
         self,
         atom: DecisionAtom,
         document_id: str,
-        matter_id: Optional[str]
+        matter_id: Optional[str],
+        document: Optional[Document] = None
     ) -> Dict[str, Any]:
         """
         Prepare DecisionAtom properties for batch node creation.
@@ -1818,6 +2648,7 @@ class AutonomousGraphBuilder:
             atom: DecisionAtom object
             document_id: Document identifier
             matter_id: Optional matter identifier
+            document: Optional document for standard attributes
         
         Returns:
             Dictionary of node properties
@@ -1825,6 +2656,29 @@ class AutonomousGraphBuilder:
         # Serialize metadata as JSON string for Neo4j storage
         import json
         metadata_str = json.dumps(atom.metadata) if isinstance(atom.metadata, dict) else str(atom.metadata)
+        
+        # Format value for description
+        value_str = str(atom.value)
+        if atom.value_type == "float" and isinstance(atom.value, (int, float)):
+            # Format monetary values nicely
+            if "price" in atom.name.lower() or "value" in atom.name.lower() or "amount" in atom.name.lower():
+                try:
+                    value_float = float(atom.value)
+                    if value_float >= 1000000:
+                        value_str = f"${value_float/1000000:.2f}M" if value_float % 1000000 == 0 else f"${value_float:,.2f}"
+                    else:
+                        value_str = f"${value_float:,.2f}" if value_float >= 1000 else str(atom.value)
+                except (ValueError, TypeError):
+                    value_str = str(atom.value)
+        
+        # Create description with actual value
+        description = f"Decision Atom: {atom.name}\nValue: {value_str}\nType: {atom.value_type}"
+        if atom.clause_id:
+            description += f"\nSource Clause: {atom.clause_id}"
+        if atom.source_ref:
+            description += f"\nSource Reference: {atom.source_ref}"
+        if atom.confidence_score < 1.0:
+            description += f"\nConfidence: {atom.confidence_score:.2%}"
         
         atom_props = {
             "id": atom.atom_id,
@@ -1835,6 +2689,7 @@ class AutonomousGraphBuilder:
             "source_type": atom.source_type,
             "source_ref": atom.source_ref,
             "confidence_score": atom.confidence_score,
+            "description": description,  # Add description with actual value
             "matter_id": matter_id,
             "document_id": document_id,  # Add document_id for direct querying
             "clause_id": atom.clause_id,
@@ -1843,6 +2698,16 @@ class AutonomousGraphBuilder:
             "updated_at": atom.updated_at.isoformat() if hasattr(atom.updated_at, 'isoformat') else str(atom.updated_at),
             "metadata": metadata_str  # Store as JSON string
         }
+        
+        # Add standard attributes
+        context = {
+            "confidence": atom.confidence_score,
+            "source_pointer": atom.source_ref or atom.clause_id,
+            "version": "1.0"  # Default version
+        }
+        atom_props = self._add_standard_attributes(atom_props, document=document, context=context)
+        
+        return atom_props
         
         return atom_props
     
@@ -2368,12 +3233,14 @@ class AutonomousGraphBuilder:
         }
         
         # Create clause node properties
+        clause_content = clause.content[:5000]  # Limit content length
         clause_props = {
             "id": clause.id,
             "clause_id": clause.id,
             "title": clause.title,
             "clause_type": clause.clause_type,
-            "content": clause.content[:5000],
+            "content": clause_content,
+            "description": f"{clause.title}\n\n{clause_content[:2000]}{'...' if len(clause.content) > 2000 else ''}",  # Description with content preview
             "document_id": document.id,
             "version_number": 1,
             "status": "draft",
@@ -2384,6 +3251,14 @@ class AutonomousGraphBuilder:
             "updated_at": datetime.now().isoformat(),
             "metadata": {}
         }
+        
+        # Add standard attributes to clause
+        clause_props = self._add_standard_attributes(
+            clause_props,
+            document=document,
+            clause=clause,
+            context={"version": "1", "source_pointer": clause.id}
+        )
         
         result["nodes"].append({
             "node_type": NodeType.CLAUSE,
@@ -2407,6 +3282,59 @@ class AutonomousGraphBuilder:
             "target_label": NodeType.CLAUSE,
             "properties": {}
         })
+        
+        # AUTOMATIC SELECTED_FROM edge creation: Link clause to ClauseTemplate
+        try:
+            # First, ensure template exists (create if it doesn't)
+            if self.clause_template_creator:
+                # Get Decision Atoms for this clause to determine inputs_required
+                clause_atoms_query = """
+                MATCH (c:Clause {id: $clause_id})
+                OPTIONAL MATCH (c)-[:CLAUSE_HAS_DECISION_ATOM]->(da:DecisionAtom)
+                RETURN COLLECT(DISTINCT da.name) as atom_names
+                """
+                atoms_result = self.neo4j.query(clause_atoms_query, {"clause_id": clause.id})
+                inputs_required = atoms_result[0].get("atom_names", []) if atoms_result else []
+                
+                # Get dependencies (DefinedTerms)
+                deps_query = """
+                MATCH (c:Clause {id: $clause_id})
+                OPTIONAL MATCH (c)-[:DEFINED_IN|REFERENCES]->(dt:DefinedTerm)
+                RETURN COLLECT(DISTINCT dt.name) as dependencies
+                """
+                deps_result = self.neo4j.query(deps_query, {"clause_id": clause.id})
+                dependencies = deps_result[0].get("dependencies", []) if deps_result else []
+                
+                template_id = self.clause_template_creator.ensure_template_exists(
+                    clause_type=clause.clause_type,
+                    inputs_required=inputs_required,
+                    dependencies=dependencies
+                )
+            else:
+                template_id = None
+            
+            # Get template (either existing or newly created)
+            template = self.graph_layers_service.get_template_by_type(clause.clause_type)
+            
+            if template:
+                # Create SELECTED_FROM edge with selection rationale
+                selection_rationale = f"Clause type '{clause.clause_type}' matched template '{template.template_id}'"
+                result["relationships"].append({
+                    "source_id": clause.id,
+                    "target_id": template.template_id,
+                    "edge_type": EdgeType.SELECTED_FROM,
+                    "source_label": NodeType.CLAUSE,
+                    "target_label": NodeType.CLAUSE_TEMPLATE,
+                    "properties": {
+                        "selection_rationale": selection_rationale,
+                        "clause_type": clause.clause_type,
+                        "template_id": template.template_id,
+                        "created_at": datetime.now().isoformat()
+                    }
+                })
+                logger.debug(f"Created SELECTED_FROM edge: {clause.id} -> {template.template_id}")
+        except Exception as e:
+            logger.warning(f"Error creating SELECTED_FROM edge for clause {clause.id}: {e}")
         
         # Embedding task
         if self.embedding_service:
@@ -2439,7 +3367,8 @@ class AutonomousGraphBuilder:
                         node_name=term_name,
                         node_type=NodeType.DEFINED_TERM,
                         document_id=document.id,
-                        matter_id=matter_id
+                        matter_id=matter_id,
+                        document_type=document_type
                     )
                     
                     if not should_create:
@@ -2548,7 +3477,8 @@ class AutonomousGraphBuilder:
                     node_type=NodeType.OBLIGATION,
                     document_id=document.id,
                     matter_id=matter_id,
-                    node_props=obligation
+                    node_props=obligation,
+                    document_type=document_type
                 )
                 
                 if not should_create:
@@ -2610,7 +3540,8 @@ class AutonomousGraphBuilder:
                     node_type=NodeType.LEGAL_CONCEPT,
                     document_id=document.id,
                     matter_id=matter_id,
-                    node_props=concept
+                    node_props=concept,
+                    document_type=document_type
                 )
                 
                 if not should_create:
@@ -2749,7 +3680,8 @@ class AutonomousGraphBuilder:
         node_type: NodeType,
         document_id: str,
         matter_id: Optional[str] = None,
-        node_props: Optional[Dict[str, Any]] = None
+        node_props: Optional[Dict[str, Any]] = None,
+        document_type: Optional[str] = None
     ) -> Tuple[bool, Optional[str]]:
         """
         Apply all filtering strategies to determine if an ontology node should be created.
@@ -2820,14 +3752,50 @@ class AutonomousGraphBuilder:
             self._filtering_stats['total_candidates'] += 1
         
         if not canonical_match:
-            # Node doesn't match reference ontology - skip creation
-            if stats_lock:
-                with stats_lock:
-                    self._filtering_stats['filtered_not_in_reference'] += 1
+            # For LOI documents, be more lenient - allow nodes that are important for SPA generation
+            # Check if this is an LOI document
+            doc_type_val = node_props.get('document_type', '') if node_props else ''
+            # Safe None check: ensure doc_type_val is not None before calling .lower()
+            doc_type_val = doc_type_val if doc_type_val is not None else ''
+            doc_type = document_type or (doc_type_val.lower() if doc_type_val else '')
+            is_loi = doc_type and ('loi' in doc_type or 'letter of intent' in doc_type)
+            
+            # For LOI documents, allow certain node types even if not in reference ontology
+            # These are important for SPA generation even if not in the reference ontology
+            if is_loi:
+                # Allow SPA module nodes, economic terms, and legal concepts from LOI
+                allowed_types_for_loi = [
+                    NodeType.CONSIDERATION, NodeType.REPRESENTATIONS_WARRANTIES,
+                    NodeType.COVENANTS, NodeType.INDEMNITY_LIMITATIONS,
+                    NodeType.DISCLOSURE_SCHEDULES, NodeType.ESCROW_ARRANGEMENT,
+                    NodeType.SURVIVAL_PERIOD, NodeType.DEAL_STRUCTURE,
+                    NodeType.EQUITY_INSTRUMENT, NodeType.CAP, NodeType.BASKET,
+                    NodeType.ECONOMIC_TERM, NodeType.LEGAL_CONCEPT,
+                    NodeType.CONDITION_PRECEDENT, NodeType.OBLIGATION
+                ]
+                
+                if node_type in allowed_types_for_loi:
+                    # Allow this node even though it's not in reference ontology
+                    logger.debug(f"✅ Allowing LOI node '{original_name}' ({node_type.value}) - important for SPA generation")
+                    # Continue to importance check
+                else:
+                    # Still filter non-essential nodes
+                    if stats_lock:
+                        with stats_lock:
+                            self._filtering_stats['filtered_not_in_reference'] += 1
+                    else:
+                        self._filtering_stats['filtered_not_in_reference'] += 1
+                    logger.info(f"⏭️ Filtered node '{original_name}' ({node_type.value}) - not in reference ontology")
+                    return (False, None)
             else:
-                self._filtering_stats['filtered_not_in_reference'] += 1
-            logger.info(f"⏭️ Filtered node '{original_name}' ({node_type.value}) - not in reference ontology")
-            return (False, None)
+                # For non-LOI documents, strict filtering
+                if stats_lock:
+                    with stats_lock:
+                        self._filtering_stats['filtered_not_in_reference'] += 1
+                else:
+                    self._filtering_stats['filtered_not_in_reference'] += 1
+                logger.info(f"⏭️ Filtered node '{original_name}' ({node_type.value}) - not in reference ontology")
+                return (False, None)
         
         # STRATEGY 3: Importance-Based Filtering
         importance = self.canonical_extractor.get_node_importance(canonical_match, node_type)
@@ -2873,7 +3841,8 @@ class AutonomousGraphBuilder:
         clause_id: str,
         document_id: str,
         summary: Dict[str, Any],
-        matter_id: Optional[str] = None
+        matter_id: Optional[str] = None,
+        document_type: Optional[str] = None
     ) -> int:
         """
         Create dynamic nodes from extracted data with comprehensive filtering and logging.
@@ -2988,12 +3957,18 @@ class AutonomousGraphBuilder:
                         continue
                     
                     # Use centralized filtering method to ensure stats accumulate
+                    # Get document_type from node_props or use passed parameter
+                    doc_type_val = node_props.get('document_type', '') if node_props else ''
+                    # Safe None check: ensure doc_type_val is not None before calling .lower()
+                    doc_type_val = doc_type_val if doc_type_val is not None else ''
+                    doc_type = document_type or (doc_type_val.lower() if doc_type_val else '')
                     should_create, canonical_name = self._should_create_ontology_node(
                         node_name=original_name,
                         node_type=node_type,
                         document_id=document_id,
                         matter_id=matter_id,
-                        node_props=node_props
+                        node_props=node_props,
+                        document_type=doc_type
                     )
                     
                     if not should_create:
@@ -3075,7 +4050,14 @@ class AutonomousGraphBuilder:
                     logger.debug(f"Created dynamic node: {node_type.value} - {node_props.get('name', node_props.get('id'))}")
                 
             except Exception as e:
-                logger.warning(f"Error creating dynamic node: {e}")
+                import traceback
+                error_details = traceback.format_exc()
+                # Only log full traceback if it's a NoneType.lower() error (for debugging)
+                if "'NoneType' object has no attribute 'lower'" in str(e):
+                    logger.warning(f"Error creating dynamic node (NoneType.lower): {e}")
+                    logger.debug(f"Full traceback: {error_details}")
+                else:
+                    logger.warning(f"Error creating dynamic node: {e}")
                 continue
         
         # Log comprehensive statistics
@@ -3167,11 +4149,15 @@ class AutonomousGraphBuilder:
         
         try:
             # 1. Economic Term Relationships (INCLUDED_IN, CALCULATED_FROM)
+            # Optimized query to avoid cartesian product by using a single MATCH with WHERE filter
             economic_query = """
-            MATCH (et1:EconomicTerm), (et2:EconomicTerm)
-            WHERE et1.document_id = $document_id 
-              AND et2.document_id = $document_id
+            MATCH (et1:EconomicTerm)
+            WHERE et1.document_id = $document_id
+            WITH et1
+            MATCH (et2:EconomicTerm)
+            WHERE et2.document_id = $document_id
               AND et1.name <> et2.name
+              AND et1.id < et2.id
             RETURN et1.name as source_name, et2.name as target_name, et1.id as source_id, et2.id as target_id
             """
             economic_terms = self.neo4j.query(economic_query, {"document_id": document_id})
@@ -3489,4 +4475,1772 @@ class AutonomousGraphBuilder:
                 "validation_accuracy": 0.0,
                 "error": str(e)
             }
+    
+    # ============================================================================
+    # PHASE 1.4: Evidence Tracking Utilities
+    # ============================================================================
+    
+    def _format_evidence_text(self, text: str) -> Tuple[str, str]:
+        """
+        Format evidence text into first 10 words and last 5 words.
+        
+        Args:
+            text: Full evidence text
+            
+        Returns:
+            Tuple of (first_10_words, last_5_words)
+        """
+        from services.ontology.ontology_metadata_service import format_evidence_text
+        return format_evidence_text(text)
+    
+    def _count_references_in_document(self, node_name: str, document_content: str) -> int:
+        """
+        Count how many times a node name is referenced in the document.
+        
+        Args:
+            node_name: Name of the node to count references for
+            document_content: Full document content
+            
+        Returns:
+            Number of references found
+        """
+        if not node_name or not document_content:
+            return 0
+        
+        # Create pattern to match the node name (case-insensitive, word boundaries)
+        # Handle special characters and quoted terms
+        escaped_name = re.escape(node_name)
+        
+        # Pattern: word boundary, then the name (possibly quoted), then word boundary or punctuation
+        patterns = [
+            rf'\b{escaped_name}\b',  # Standard word boundary match
+            rf'"{escaped_name}"',  # Quoted term
+            rf'\({escaped_name}\)',  # Parenthesized term
+        ]
+        
+        count = 0
+        for pattern in patterns:
+            matches = re.findall(pattern, document_content, re.IGNORECASE)
+            count += len(matches)
+        
+        # Deduplicate by position to avoid double-counting
+        all_positions = set()
+        for pattern in patterns:
+            for match in re.finditer(pattern, document_content, re.IGNORECASE):
+                # Use position range to deduplicate overlapping matches
+                pos_range = (match.start(), match.end())
+                all_positions.add(pos_range)
+        
+        return len(all_positions)
+    
+    def _classify_importance(self, node_name: str, usage_count: int) -> str:
+        """
+        Classify importance level based on usage count and node type.
+        
+        Args:
+            node_name: Name of the node
+            usage_count: Number of references
+            
+        Returns:
+            Importance level: "CRITICAL", "HIGH", "MEDIUM", "LOW"
+        """
+        from services.ontology.ontology_metadata_service import determine_critical_importance
+        from config.ontology_schema import NodeType
+        
+        # Try to infer node type from name (simplified)
+        node_type = NodeType.DEFINED_TERM  # Default
+        
+        # Check for common patterns
+        name_lower = node_name.lower()
+        if any(term in name_lower for term in ['party', 'seller', 'buyer', 'guarantor']):
+            node_type = NodeType.PARTY
+        elif any(term in name_lower for term in ['price', 'capital', 'debt', 'value', 'payment']):
+            node_type = NodeType.ECONOMIC_TERM
+        elif any(term in name_lower for term in ['obligation', 'warranty', 'covenant']):
+            node_type = NodeType.OBLIGATION
+        elif any(term in name_lower for term in ['concept', 'effect', 'breach']):
+            node_type = NodeType.LEGAL_CONCEPT
+        
+        return determine_critical_importance(node_type, usage_count, is_ontology_node=False)
+    
+    # ============================================================================
+    # PHASE 2.2: Temporal and Causal Chains Builder
+    # ============================================================================
+    
+    def build_temporal_chains(self, document_id: str, matter_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        PHASE 2.2: Build temporal and causal relationship chains.
+        
+        Creates:
+        1. Pre-Closing chains: ConditionPrecedent → REQUIRED_FOR → Closing
+        2. At-Closing chains: PaymentObligation → DUE_AT → EffectiveTime
+        3. Post-Closing chains: Warranty → SURVIVES_UNTIL → SurvivalPeriod
+        4. Covenant termination: Covenant → TERMINATES_UPON → Closing
+        
+        Args:
+            document_id: Document identifier
+            matter_id: Optional matter identifier
+            
+        Returns:
+            Summary of temporal chains created
+        """
+        logger.info(f"Building temporal and causal chains for document: {document_id}")
+        
+        summary = {
+            "pre_closing_chains": 0,
+            "at_closing_chains": 0,
+            "post_closing_chains": 0,
+            "covenant_terminations": 0,
+            "total_chains": 0
+        }
+        
+        try:
+            # 1. Pre-Closing chain: ConditionPrecedent → REQUIRED_FOR → Closing
+            pre_closing_count = self._build_pre_closing_chains(document_id, matter_id)
+            summary["pre_closing_chains"] = pre_closing_count
+            
+            # 2. At-Closing chain: PaymentObligation → DUE_AT → EffectiveTime
+            at_closing_count = self._build_at_closing_chains(document_id, matter_id)
+            summary["at_closing_chains"] = at_closing_count
+            
+            # 3. Post-Closing chain: Warranty → SURVIVES_UNTIL → SurvivalPeriod
+            post_closing_count = self._build_post_closing_chains(document_id, matter_id)
+            summary["post_closing_chains"] = post_closing_count
+            
+            # 4. Covenant termination: Covenant → TERMINATES_UPON → Closing
+            covenant_count = self._build_covenant_terminations(document_id, matter_id)
+            summary["covenant_terminations"] = covenant_count
+            
+            summary["total_chains"] = (
+                pre_closing_count + at_closing_count + 
+                post_closing_count + covenant_count
+            )
+            
+            logger.info(f"Temporal chains built: {summary['total_chains']} chains "
+                       f"(Pre: {pre_closing_count}, At: {at_closing_count}, "
+                       f"Post: {post_closing_count}, Covenants: {covenant_count})")
+            
+        except Exception as e:
+            logger.error(f"Error building temporal chains: {e}", exc_info=True)
+        
+        return summary
+    
+    def _build_pre_closing_chains(self, document_id: str, matter_id: Optional[str] = None) -> int:
+        """Build Pre-Closing chains: ConditionPrecedent → REQUIRED_FOR → Closing"""
+        count = 0
+        
+        # Find all ConditionPrecedent nodes
+        cp_query = """
+        MATCH (cp:ConditionPrecedent)
+        WHERE cp.document_id = $document_id
+        RETURN cp.id as cp_id, cp.name as cp_name, cp.waivable as waivable
+        """
+        
+        cp_results = self.neo4j.query(cp_query, {"document_id": document_id})
+        if not cp_results:
+            logger.debug("No ConditionPrecedent nodes found for pre-closing chains")
+            return 0
+        
+        # Find or create Closing EventConcept
+        closing_query = """
+        MATCH (closing:EventConcept)
+        WHERE closing.document_id = $document_id
+          AND (toLower(closing.name) CONTAINS 'closing' OR closing.event_type = 'closing')
+        RETURN closing.id as closing_id, closing.name as closing_name
+        LIMIT 1
+        """
+        
+        closing_result = self.neo4j.query(closing_query, {"document_id": document_id})
+        
+        if not closing_result:
+            # Create Closing EventConcept if it doesn't exist
+            import uuid
+            from datetime import datetime
+            closing_id = str(uuid.uuid4())
+            closing_props = {
+                "id": closing_id,
+                "event_id": closing_id,
+                "name": "Closing",
+                "event_type": "closing",
+                "document_id": document_id,
+                "tenant_id": "default",
+                "created_at": datetime.now().isoformat(),
+                "updated_at": datetime.now().isoformat()
+            }
+            if matter_id:
+                closing_props["matter_id"] = matter_id
+            
+            self.neo4j.create_node(NodeType.EVENT_CONCEPT, closing_props)
+            closing_id_to_use = closing_id
+            logger.debug("Created Closing EventConcept node")
+        else:
+            closing_id_to_use = closing_result[0]["closing_id"]
+        
+        # Create REQUIRED_FOR relationships
+        for cp in cp_results:
+            cp_id = cp["cp_id"]
+            # Handle missing waivable property - default to True
+            waivable = cp.get("waivable")
+            if waivable is None:
+                waivable = True
+            
+            # Check if relationship already exists
+            check_query = """
+            MATCH (cp:ConditionPrecedent {id: $cp_id})-[r:REQUIRED_FOR]->(closing:EventConcept {id: $closing_id})
+            RETURN r
+            LIMIT 1
+            """
+            existing = self.neo4j.query(check_query, {"cp_id": cp_id, "closing_id": closing_id_to_use})
+            
+            if not existing:
+                # Infer edge properties
+                edge_props = self.edge_property_inferencer.infer_all_properties(
+                    edge_type=EdgeType.REQUIRED_FOR,
+                    source_node_type=NodeType.CONDITION_PRECEDENT,
+                    target_node_type=NodeType.EVENT_CONCEPT
+                )
+                edge_props["can_be_waived"] = waivable
+                edge_props["temporal_logic"] = "Pre-Closing"
+                edge_props["causal_dependency"] = "Blocking"
+                
+                success = self.neo4j.create_relationship(
+                    source_id=cp_id,
+                    target_id=closing_id_to_use,
+                    edge_type=EdgeType.REQUIRED_FOR,
+                    source_label=NodeType.CONDITION_PRECEDENT,
+                    target_label=NodeType.EVENT_CONCEPT,
+                    properties=edge_props
+                )
+                
+                if success:
+                    count += 1
+                    logger.debug(f"Created REQUIRED_FOR: {cp.get('cp_name')} → Closing")
+        
+        return count
+    
+    def _build_at_closing_chains(self, document_id: str, matter_id: Optional[str] = None) -> int:
+        """Build At-Closing chains: PaymentObligation → DUE_AT → EffectiveTime"""
+        count = 0
+        
+        # Find PaymentObligation nodes
+        payment_query = """
+        MATCH (obl:Obligation)
+        WHERE obl.document_id = $document_id
+          AND (toLower(obl.name) CONTAINS 'payment' OR toLower(obl.description) CONTAINS 'payment')
+        RETURN obl.id as obl_id, obl.name as obl_name
+        """
+        
+        payment_results = self.neo4j.query(payment_query, {"document_id": document_id})
+        if not payment_results:
+            logger.debug("No PaymentObligation nodes found for at-closing chains")
+            return 0
+        
+        # Find or create EffectiveTime TimingConcept
+        effective_time_query = """
+        MATCH (et:TimingConcept)
+        WHERE et.document_id = $document_id
+          AND (toLower(et.name) CONTAINS 'effective' OR toLower(et.name) CONTAINS 'effective time')
+        RETURN et.id as et_id, et.name as et_name
+        LIMIT 1
+        """
+        
+        et_result = self.neo4j.query(effective_time_query, {"document_id": document_id})
+        
+        if not et_result:
+            # Create EffectiveTime if it doesn't exist
+            import uuid
+            from datetime import datetime
+            et_id = str(uuid.uuid4())
+            et_props = {
+                "id": et_id,
+                "name": "EffectiveTime",
+                "timing_type": "effective_time",
+                "document_id": document_id,
+                "tenant_id": "default",
+                "created_at": datetime.now().isoformat(),
+                "updated_at": datetime.now().isoformat()
+            }
+            if matter_id:
+                et_props["matter_id"] = matter_id
+            
+            self.neo4j.create_node(NodeType.TIMING_CONCEPT, et_props)
+            et_id_to_use = et_id
+            logger.debug("Created EffectiveTime TimingConcept node")
+        else:
+            et_id_to_use = et_result[0]["et_id"]
+        
+        # Create DUE_AT relationships
+        for payment in payment_results:
+            obl_id = payment["obl_id"]
+            
+            # Check if relationship already exists
+            check_query = """
+            MATCH (obl:Obligation {id: $obl_id})-[r:DUE_AT]->(et:TimingConcept {id: $et_id})
+            RETURN r
+            LIMIT 1
+            """
+            existing = self.neo4j.query(check_query, {"obl_id": obl_id, "et_id": et_id_to_use})
+            
+            if not existing:
+                # Infer edge properties
+                edge_props = self.edge_property_inferencer.infer_all_properties(
+                    edge_type=EdgeType.DUE_AT,
+                    source_node_type=NodeType.OBLIGATION,
+                    target_node_type=NodeType.TIMING_CONCEPT
+                )
+                edge_props["temporal_logic"] = "At Effective Time"
+                edge_props["causal_dependency"] = "Strict"
+                edge_props["precision"] = "exact_time"
+                
+                success = self.neo4j.create_relationship(
+                    source_id=obl_id,
+                    target_id=et_id_to_use,
+                    edge_type=EdgeType.DUE_AT,
+                    source_label=NodeType.OBLIGATION,
+                    target_label=NodeType.TIMING_CONCEPT,
+                    properties=edge_props
+                )
+                
+                if success:
+                    count += 1
+                    logger.debug(f"Created DUE_AT: {payment.get('obl_name')} → EffectiveTime")
+        
+        return count
+    
+    def _build_post_closing_chains(self, document_id: str, matter_id: Optional[str] = None) -> int:
+        """Build Post-Closing chains: Warranty → SURVIVES_UNTIL → SurvivalPeriod"""
+        count = 0
+        
+        # Find Warranty nodes (could be Obligation nodes with warranty type)
+        warranty_query = """
+        MATCH (w:Obligation)
+        WHERE w.document_id = $document_id
+          AND (toLower(w.name) CONTAINS 'warranty' OR w.obligation_type = 'warranty')
+        RETURN w.id as w_id, w.name as w_name, w.warranty_type as warranty_type
+        """
+        
+        warranty_results = self.neo4j.query(warranty_query, {"document_id": document_id})
+        if not warranty_results:
+            logger.debug("No Warranty nodes found for post-closing chains")
+            return 0
+        
+        # Find or create WarrantySurvivalPeriod TimingConcept
+        survival_query = """
+        MATCH (sp:TimingConcept)
+        WHERE sp.document_id = $document_id
+          AND (toLower(sp.name) CONTAINS 'survival' OR toLower(sp.name) CONTAINS 'warranty survival')
+        RETURN sp.id as sp_id, sp.name as sp_name, sp.duration_months as duration
+        LIMIT 1
+        """
+        
+        survival_result = self.neo4j.query(survival_query, {"document_id": document_id})
+        
+        if not survival_result:
+            # Try to extract survival period from Decision Atoms
+            survival_atom_query = """
+            MATCH (da:DecisionAtom)
+            WHERE da.document_id = $document_id
+              AND (da.name = 'survival_general_months' OR da.name = 'warranty_survival')
+            RETURN da.value as duration
+            LIMIT 1
+            """
+            atom_result = self.neo4j.query(survival_atom_query, {"document_id": document_id})
+            duration = int(atom_result[0]["duration"]) if atom_result and atom_result[0].get("duration") else 18
+            
+            # Create WarrantySurvivalPeriod
+            import uuid
+            from datetime import datetime
+            sp_id = str(uuid.uuid4())
+            sp_props = {
+                "id": sp_id,
+                "name": "WarrantySurvivalPeriod",
+                "timing_type": "survival_period",
+                "duration_months": duration,
+                "start_event": "Closing",
+                "document_id": document_id,
+                "tenant_id": "default",
+                "created_at": datetime.now().isoformat(),
+                "updated_at": datetime.now().isoformat()
+            }
+            if matter_id:
+                sp_props["matter_id"] = matter_id
+            
+            self.neo4j.create_node(NodeType.TIMING_CONCEPT, sp_props)
+            sp_id_to_use = sp_id
+            logger.debug(f"Created WarrantySurvivalPeriod TimingConcept node - {duration} months")
+        else:
+            sp_id_to_use = survival_result[0]["sp_id"]
+        
+        # Create SURVIVES_UNTIL relationships (skip Fundamental warranties - they have different survival)
+        for warranty in warranty_results:
+            w_id = warranty["w_id"]
+            # Handle missing warranty_type property - default to 'Business'
+            warranty_type = warranty.get("warranty_type") or "Business"
+            warranty_type = warranty_type.lower()
+            
+            # Skip Fundamental warranties (they have different survival periods)
+            if "fundamental" in warranty_type:
+                continue
+            
+            # Check if relationship already exists
+            check_query = """
+            MATCH (w:Obligation {id: $w_id})-[r:SURVIVES_UNTIL]->(sp:TimingConcept {id: $sp_id})
+            RETURN r
+            LIMIT 1
+            """
+            existing = self.neo4j.query(check_query, {"w_id": w_id, "sp_id": sp_id_to_use})
+            
+            if not existing:
+                # Infer edge properties
+                edge_props = self.edge_property_inferencer.infer_all_properties(
+                    edge_type=EdgeType.SURVIVES_UNTIL,
+                    source_node_type=NodeType.OBLIGATION,
+                    target_node_type=NodeType.TIMING_CONCEPT
+                )
+                edge_props["temporal_logic"] = "Post-Closing"
+                edge_props["expires_automatically"] = True
+                
+                success = self.neo4j.create_relationship(
+                    source_id=w_id,
+                    target_id=sp_id_to_use,
+                    edge_type=EdgeType.SURVIVES_UNTIL,
+                    source_label=NodeType.OBLIGATION,
+                    target_label=NodeType.TIMING_CONCEPT,
+                    properties=edge_props
+                )
+                
+                if success:
+                    count += 1
+                    logger.debug(f"Created SURVIVES_UNTIL: {warranty.get('w_name')} → WarrantySurvivalPeriod")
+        
+        # Also create REP_CATEGORY_SURVIVES_UNTIL relationships for RepresentationsWarranties nodes
+        rep_warranty_query = """
+        MATCH (rw:RepresentationsWarranties)
+        WHERE rw.document_id = $document_id
+        RETURN rw.id as rw_id, rw.name as rw_name
+        """
+        rep_warranty_results = self.neo4j.query(rep_warranty_query, {"document_id": document_id})
+        
+        if not rep_warranty_results:
+            logger.debug("No RepresentationsWarranties nodes found for REP_CATEGORY_SURVIVES_UNTIL relationships")
+        else:
+            logger.debug(f"Found {len(rep_warranty_results)} RepresentationsWarranties nodes")
+        
+        # Find or create SurvivalPeriod node (SPA module node) - prioritize SurvivalPeriod over TimingConcept
+        survival_period_query = """
+        MATCH (sp:SurvivalPeriod)
+        WHERE sp.document_id = $document_id
+        RETURN sp.id as sp_id, sp.name as sp_name, sp.duration_months as duration
+        ORDER BY sp.duration_months DESC
+        LIMIT 1
+        """
+        survival_period_result = self.neo4j.query(survival_period_query, {"document_id": document_id})
+        
+        if not survival_period_result:
+            # Try to find TimingConcept with survival period info
+            timing_survival_query = """
+            MATCH (tc:TimingConcept)
+            WHERE tc.document_id = $document_id
+              AND (toLower(tc.name) CONTAINS 'survival' OR tc.timing_type = 'survival_period')
+            RETURN tc.id as sp_id, tc.name as sp_name, tc.duration_months as duration
+            ORDER BY tc.duration_months DESC
+            LIMIT 1
+            """
+            timing_result = self.neo4j.query(timing_survival_query, {"document_id": document_id})
+            if timing_result:
+                sp_id_for_rep = timing_result[0]["sp_id"]
+                sp_label = NodeType.TIMING_CONCEPT
+                logger.debug(f"Using TimingConcept for REP_CATEGORY_SURVIVES_UNTIL: {timing_result[0].get('sp_name')}")
+            else:
+                # Use the WarrantySurvivalPeriod we created above
+                sp_id_for_rep = sp_id_to_use
+                sp_label = NodeType.TIMING_CONCEPT
+                logger.debug("Using created WarrantySurvivalPeriod TimingConcept for REP_CATEGORY_SURVIVES_UNTIL")
+        else:
+            sp_id_for_rep = survival_period_result[0]["sp_id"]
+            sp_label = NodeType.SURVIVAL_PERIOD
+            logger.debug(f"Using SurvivalPeriod node for REP_CATEGORY_SURVIVES_UNTIL: {survival_period_result[0].get('sp_name')}")
+        
+        # Create REP_CATEGORY_SURVIVES_UNTIL relationships
+        for rw in rep_warranty_results:
+            rw_id = rw["rw_id"]
+            rw_name = rw.get("rw_name", "Unknown")
+            
+            # Check if relationship already exists
+            check_rep_query = """
+            MATCH (rw:RepresentationsWarranties {id: $rw_id})-[r:REP_CATEGORY_SURVIVES_UNTIL]->(sp)
+            WHERE sp.id = $sp_id
+            RETURN r
+            LIMIT 1
+            """
+            existing_rep = self.neo4j.query(check_rep_query, {"rw_id": rw_id, "sp_id": sp_id_for_rep})
+            
+            if not existing_rep:
+                edge_props = self.edge_property_inferencer.infer_all_properties(
+                    edge_type=EdgeType.REP_CATEGORY_SURVIVES_UNTIL,
+                    source_node_type=NodeType.REPRESENTATIONS_WARRANTIES,
+                    target_node_type=sp_label
+                )
+                edge_props["temporal_logic"] = "Post-Closing"
+                edge_props["expires_automatically"] = True
+                edge_props["description"] = f"Representation warranty category '{rw_name}' survives until survival period expires"
+                
+                try:
+                    success = self.neo4j.create_relationship(
+                        source_id=rw_id,
+                        target_id=sp_id_for_rep,
+                        edge_type=EdgeType.REP_CATEGORY_SURVIVES_UNTIL,
+                        source_label=NodeType.REPRESENTATIONS_WARRANTIES,
+                        target_label=sp_label,
+                        properties=edge_props
+                    )
+                    if success:
+                        count += 1
+                        logger.debug(f"Created REP_CATEGORY_SURVIVES_UNTIL: {rw_name} → {sp_label.value}")
+                except Exception as e:
+                    logger.warning(f"Could not create REP_CATEGORY_SURVIVES_UNTIL relationship for {rw_name}: {e}")
+        
+        return count
+    
+    def _create_evidence_nodes(
+        self,
+        document_id: str,
+        matter_id: Optional[str] = None,
+        clauses: Optional[List[Any]] = None
+    ) -> Dict[str, Any]:
+        """
+        Create Evidence nodes for extraction provenance.
+        
+        Evidence nodes track where extracted information came from (clauses, decision atoms, etc.)
+        """
+        import uuid
+        from datetime import datetime
+        
+        summary = {
+            "created": 0,
+            "linked_to_clauses": 0,
+            "linked_to_decision_atoms": 0
+        }
+        
+        try:
+            # Create evidence nodes for each clause (provenance tracking)
+            clause_query = """
+            MATCH (c:Clause)
+            WHERE c.document_id = $document_id
+            RETURN c.id as clause_id, c.title as clause_title, c.content as clause_content
+            LIMIT 100
+            """
+            clause_results = self.neo4j.query(clause_query, {"document_id": document_id})
+            
+            for clause in clause_results:
+                clause_id = clause["clause_id"]
+                clause_content = clause.get("clause_content", "")[:500]  # First 500 chars
+                
+                # Check if evidence node already exists for this clause
+                check_query = """
+                MATCH (e:Evidence)
+                WHERE e.document_id = $document_id
+                  AND e.source_clause = $clause_id
+                RETURN e.id as evidence_id
+                LIMIT 1
+                """
+                existing = self.neo4j.query(check_query, {"document_id": document_id, "clause_id": clause_id})
+                
+                if not existing:
+                    # Create Evidence node
+                    evidence_id = str(uuid.uuid4())
+                    evidence_props = {
+                        "id": evidence_id,
+                        "evidence_id": evidence_id,
+                        "evidence_type": "term_sheet_line",  # Clause content is like term sheet line
+                        "content": clause_content,
+                        "source_clause": clause_id,
+                        "source_document": document_id,
+                        "extraction_method": "llm",
+                        "confidence": 0.9,
+                        "document_id": document_id,
+                        "tenant_id": "default",
+                        "created_at": datetime.now().isoformat(),
+                        "updated_at": datetime.now().isoformat()
+                    }
+                    if matter_id:
+                        evidence_props["matter_id"] = matter_id
+                    
+                    node_id = self.neo4j.create_node(NodeType.EVIDENCE, evidence_props)
+                    if node_id:
+                        summary["created"] += 1
+                        summary["linked_to_clauses"] += 1
+                        
+                        # Create RELATES_TO relationship from clause to evidence (Evidence supports the clause)
+                        try:
+                            self.neo4j.create_relationship(
+                                source_id=clause_id,
+                                target_id=evidence_id,
+                                edge_type=EdgeType.RELATES_TO,
+                                source_label=NodeType.CLAUSE,
+                                target_label=NodeType.EVIDENCE,
+                                properties={"created_by": "graph_builder", "inferred": False, "relationship_type": "supported_by"}
+                            )
+                        except Exception as e:
+                            logger.debug(f"Could not create RELATES_TO relationship for Evidence: {e}")
+            
+            # Create evidence nodes for decision atoms
+            da_query = """
+            MATCH (da:DecisionAtom)
+            WHERE da.document_id = $document_id
+            RETURN da.id as da_id, da.name as da_name, da.value as da_value
+            LIMIT 50
+            """
+            da_results = self.neo4j.query(da_query, {"document_id": document_id})
+            
+            for da in da_results[:10]:  # Limit to first 10 to avoid too many nodes
+                da_id = da["da_id"]
+                da_value = str(da.get("da_value", ""))[:200]
+                
+                # Check if evidence node already exists
+                check_query = """
+                MATCH (e:Evidence)
+                WHERE e.document_id = $document_id
+                  AND e.content = $da_value
+                RETURN e.id as evidence_id
+                LIMIT 1
+                """
+                existing = self.neo4j.query(check_query, {"document_id": document_id, "da_value": da_value})
+                
+                if not existing:
+                    evidence_id = str(uuid.uuid4())
+                    
+                    # Classify evidence type based on source
+                    evidence_type = self._classify_evidence_type(
+                        source_type="decision_atom",
+                        content=da_value,
+                        document_id=document_id
+                    )
+                    
+                    evidence_props = {
+                        "id": evidence_id,
+                        "evidence_id": evidence_id,
+                        "evidence_type": evidence_type,
+                        "content": da_value,
+                        "source_document": document_id,
+                        "extraction_method": "llm",
+                        "confidence": 0.85,
+                        "document_id": document_id,
+                        "tenant_id": "default",
+                        "created_at": datetime.now().isoformat(),
+                        "updated_at": datetime.now().isoformat(),
+                        "evidence_span": da_value[:200]  # Store evidence span
+                    }
+                    
+                    # Add standard attributes
+                    evidence_props = self._add_standard_attributes(
+                        evidence_props,
+                        context={"source_pointer": da_id, "confidence": 0.85}
+                    )
+                    if matter_id:
+                        evidence_props["matter_id"] = matter_id
+                    
+                    node_id = self.neo4j.create_node(NodeType.EVIDENCE, evidence_props)
+                    if node_id:
+                        summary["created"] += 1
+                        summary["linked_to_decision_atoms"] += 1
+                        
+                        # Create RELATES_TO relationship from decision atom to evidence
+                        try:
+                            self.neo4j.create_relationship(
+                                source_id=da_id,
+                                target_id=evidence_id,
+                                edge_type=EdgeType.RELATES_TO,
+                                source_label=NodeType.DECISION_ATOM,
+                                target_label=NodeType.EVIDENCE,
+                                properties={"created_by": "graph_builder", "inferred": False, "relationship_type": "supported_by"}
+                            )
+                        except Exception as e:
+                            logger.debug(f"Could not create RELATES_TO relationship for Evidence: {e}")
+            
+        except Exception as e:
+            logger.error(f"Error creating Evidence nodes: {e}", exc_info=True)
+        
+        return summary
+    
+    def _classify_evidence_type(
+        self,
+        source_type: str,
+        content: str,
+        document_id: str
+    ) -> str:
+        """
+        Classify evidence type based on source and content.
+        
+        Evidence types: "email", "attachment", "data_room_doc", "term_sheet_line",
+        "prior_deal", "user_input", "document_clause", "extracted_value"
+        
+        Args:
+            source_type: Type of source ("clause", "decision_atom", "email", etc.)
+            content: Evidence content
+            document_id: Document identifier
+        
+        Returns:
+            Evidence type string
+        """
+        # Check document type from Neo4j
+        try:
+            doc_query = """
+            MATCH (d:Document {id: $document_id})
+            RETURN d.document_type as doc_type, d.source_type as source_type
+            LIMIT 1
+            """
+            doc_result = self.neo4j.query(doc_query, {"document_id": document_id})
+            
+            if doc_result:
+                doc_type = doc_result[0].get("doc_type", "").lower()
+                source_type_str = doc_result[0].get("source_type", "").lower()
+                
+                # Classify based on document type
+                if "email" in source_type_str or "email" in doc_type:
+                    return "email"
+                elif "attachment" in source_type_str:
+                    return "attachment"
+                elif "data room" in content.lower() or "data_room" in doc_type:
+                    return "data_room_doc"
+                elif "term sheet" in doc_type or "loi" in doc_type:
+                    return "term_sheet_line"
+                elif "prior" in doc_type or "precedent" in doc_type:
+                    return "prior_deal"
+        except Exception as e:
+            logger.debug(f"Error classifying evidence type: {e}")
+        
+        # Classify based on source_type parameter
+        if source_type == "clause":
+            return "document_clause"
+        elif source_type == "decision_atom":
+            return "extracted_value"
+        elif source_type == "email":
+            return "email"
+        elif source_type == "attachment":
+            return "attachment"
+        elif source_type == "user":
+            return "user_input"
+        else:
+            # Default classification
+            if "email" in content.lower() or "@" in content:
+                return "email"
+            elif "attachment" in content.lower() or "file" in content.lower():
+                return "attachment"
+            else:
+                return "term_sheet_line"  # Default fallback
+    
+    def _build_covenant_terminations(self, document_id: str, matter_id: Optional[str] = None) -> int:
+        """Build Covenant termination chains: Covenant → TERMINATES_UPON → Closing"""
+        count = 0
+        
+        # Find Covenant nodes
+        covenant_query = """
+        MATCH (c:Covenant)
+        WHERE c.document_id = $document_id
+        RETURN c.id as c_id, c.name as c_name
+        """
+        
+        covenant_results = self.neo4j.query(covenant_query, {"document_id": document_id})
+        if not covenant_results:
+            logger.debug("No Covenant nodes found for termination chains")
+            return 0
+        
+        # Find Closing EventConcept (reuse from pre-closing chains)
+        closing_query = """
+        MATCH (closing:EventConcept)
+        WHERE closing.document_id = $document_id
+          AND (toLower(closing.name) CONTAINS 'closing' OR closing.event_type = 'closing')
+        RETURN closing.id as closing_id
+        LIMIT 1
+        """
+        
+        closing_result = self.neo4j.query(closing_query, {"document_id": document_id})
+        if not closing_result:
+            logger.debug("No Closing EventConcept found for covenant terminations")
+            return 0
+        
+        closing_id = closing_result[0]["closing_id"]
+        
+        # Check if TERMINATES_UPON edge type exists, otherwise use a similar one
+        # Note: TERMINATES_UPON might not be in EdgeType enum, so we'll use TRIGGERED_BY or create a custom property
+        for covenant in covenant_results:
+            c_id = covenant["c_id"]
+            
+            # Check if relationship already exists
+            check_query = """
+            MATCH (c:Covenant {id: $c_id})-[r]->(closing:EventConcept {id: $closing_id})
+            WHERE r.terminates_upon = true OR type(r) = 'TERMINATES_UPON'
+            RETURN r
+            LIMIT 1
+            """
+            existing = self.neo4j.query(check_query, {"c_id": c_id, "closing_id": closing_id})
+            
+            if not existing:
+                # Use TERMINATES_UPON edge type if available, otherwise use TRIGGERED_BY with termination property
+                try:
+                    terminates_edge_type = EdgeType.TERMINATES_UPON
+                except AttributeError:
+                    terminates_edge_type = EdgeType.TRIGGERED_BY
+                
+                edge_props = self.edge_property_inferencer.infer_all_properties(
+                    edge_type=terminates_edge_type,
+                    source_node_type=NodeType.COVENANT,
+                    target_node_type=NodeType.EVENT_CONCEPT
+                )
+                edge_props["terminates_upon"] = True
+                edge_props["temporal_logic"] = "At Closing"
+                edge_props["causal_dependency"] = "Temporal"
+                
+                success = self.neo4j.create_relationship(
+                    source_id=c_id,
+                    target_id=closing_id,
+                    edge_type=terminates_edge_type,
+                    source_label=NodeType.COVENANT,
+                    target_label=NodeType.EVENT_CONCEPT,
+                    properties=edge_props
+                )
+                
+                if success:
+                    count += 1
+                    logger.debug(f"Created TERMINATES_UPON: {covenant.get('c_name')} → Closing")
+        
+        return count
+    
+    # ============================================================================
+    # PHASE 2.3: Economic Calculation Graph Builder
+    # ============================================================================
+    
+    def build_economic_calculation_graph(self, document_id: str, matter_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        PHASE 2.3: Build the economic calculation graph.
+        
+        Creates relationships between EconomicTerm nodes to represent calculation dependencies:
+        - WorkingCapital → INCLUDED_IN → PurchasePrice
+        - NetDebt → INCLUDED_IN → PurchasePrice
+        - PurchasePrice → GOVERNED_BY → AdjustmentPrinciples
+        
+        Args:
+            document_id: Document identifier
+            matter_id: Optional matter identifier
+            
+        Returns:
+            Summary of economic relationships created
+        """
+        logger.info(f"Building economic calculation graph for document: {document_id}")
+        
+        summary = {
+            "economic_terms_created": 0,
+            "included_in_relationships": 0,
+            "governed_by_relationships": 0,
+            "calculated_from_relationships": 0,
+            "total_relationships": 0
+        }
+        
+        try:
+            # 1. Find or create key EconomicTerm nodes
+            purchase_price_node = self._find_or_create_economic_term(
+                name="PurchasePrice",
+                document_id=document_id,
+                matter_id=matter_id,
+                properties={"value_type": "monetary", "calculation_methodology": "EnterpriseValue +/- NetDebt +/- WorkingCapital adjustment"}
+            )
+            if purchase_price_node:
+                summary["economic_terms_created"] += 1
+            
+            working_capital_node = self._find_or_create_economic_term(
+                name="WorkingCapital",
+                document_id=document_id,
+                matter_id=matter_id,
+                properties={"value_type": "adjustment", "calculation_methodology": "Estimated - Subject to true-up"}
+            )
+            if working_capital_node:
+                summary["economic_terms_created"] += 1
+            
+            net_debt_node = self._find_or_create_economic_term(
+                name="NetDebt",
+                document_id=document_id,
+                matter_id=matter_id,
+                properties={"value_type": "adjustment", "calculation_methodology": "13-component definition"}
+            )
+            if net_debt_node:
+                summary["economic_terms_created"] += 1
+            
+            adjustment_principles_node = self._find_or_create_economic_term(
+                name="AdjustmentPrinciples",
+                document_id=document_id,
+                matter_id=matter_id,
+                properties={"value_type": "methodology", "schedule_reference": "Schedule 1.1AP", "calculation_methodology": "GAAP-based accounting principles"}
+            )
+            if adjustment_principles_node:
+                summary["economic_terms_created"] += 1
+            
+            # 2. Create INCLUDED_IN relationships
+            if working_capital_node and purchase_price_node:
+                if self._create_economic_relationship(
+                    source_node=working_capital_node,
+                    target_node=purchase_price_node,
+                    edge_type=EdgeType.INCLUDED_IN,
+                    properties={'calculation_type': 'adjustment', 'direction': '+/-'}
+                ):
+                    summary["included_in_relationships"] += 1
+            
+            if net_debt_node and purchase_price_node:
+                if self._create_economic_relationship(
+                    source_node=net_debt_node,
+                    target_node=purchase_price_node,
+                    edge_type=EdgeType.INCLUDED_IN,
+                    properties={'calculation_type': 'adjustment', 'direction': '+/-'}
+                ):
+                    summary["included_in_relationships"] += 1
+            
+            # 3. Create GOVERNED_BY relationship
+            if purchase_price_node and adjustment_principles_node:
+                if self._create_economic_relationship(
+                    source_node=purchase_price_node,
+                    target_node=adjustment_principles_node,
+                    edge_type=EdgeType.GOVERNED_BY,
+                    properties={'causal_dependency': 'Strong'}
+                ):
+                    summary["governed_by_relationships"] += 1
+            
+            # 4. Create CALCULATED_FROM relationships (PurchasePrice calculated from EnterpriseValue + adjustments)
+            # Find EnterpriseValue node
+            enterprise_value_node = self._find_or_create_economic_term(
+                name="EnterpriseValue",
+                document_id=document_id,
+                matter_id=matter_id,
+                properties={"value_type": "monetary", "description": "Enterprise value before adjustments"}
+            )
+            
+            # PurchasePrice = EnterpriseValue - NetDebt + WorkingCapital adjustment
+            if purchase_price_node and enterprise_value_node:
+                if self._create_economic_relationship(
+                    source_node=purchase_price_node,
+                    target_node=enterprise_value_node,
+                    edge_type=EdgeType.CALCULATED_FROM,
+                    properties={'calculation_type': 'base_value', 'formula': 'PurchasePrice = EnterpriseValue - NetDebt + WorkingCapital'}
+                ):
+                    summary["calculated_from_relationships"] = summary.get("calculated_from_relationships", 0) + 1
+            
+            if purchase_price_node and net_debt_node:
+                if self._create_economic_relationship(
+                    source_node=purchase_price_node,
+                    target_node=net_debt_node,
+                    edge_type=EdgeType.CALCULATED_FROM,
+                    properties={'calculation_type': 'adjustment', 'formula': 'PurchasePrice = EnterpriseValue - NetDebt + WorkingCapital', 'direction': '-'}
+                ):
+                    summary["calculated_from_relationships"] = summary.get("calculated_from_relationships", 0) + 1
+            
+            if purchase_price_node and working_capital_node:
+                if self._create_economic_relationship(
+                    source_node=purchase_price_node,
+                    target_node=working_capital_node,
+                    edge_type=EdgeType.CALCULATED_FROM,
+                    properties={'calculation_type': 'adjustment', 'formula': 'PurchasePrice = EnterpriseValue - NetDebt + WorkingCapital', 'direction': '+'}
+                ):
+                    summary["calculated_from_relationships"] = summary.get("calculated_from_relationships", 0) + 1
+            
+            # Also check for existing EconomicTerm nodes and create CALCULATED_FROM relationships
+            existing_economic_query = """
+            MATCH (et1:EconomicTerm)
+            WHERE et1.document_id = $document_id
+            WITH et1
+            MATCH (et2:EconomicTerm)
+            WHERE et2.document_id = $document_id
+              AND et1.id <> et2.id
+            RETURN et1.id as source_id, et1.name as source_name, 
+                   et2.id as target_id, et2.name as target_name
+            """
+            existing_terms = self.neo4j.query(existing_economic_query, {"document_id": document_id})
+            
+            for term_pair in existing_terms:
+                source_name = term_pair.get("source_name", "").lower()
+                target_name = term_pair.get("target_name", "").lower()
+                
+                # Check if CALCULATED_FROM relationship should exist
+                calculated_patterns = [
+                    ("purchase price", ["enterprise value", "enterprisevalue", "ev"]),
+                    ("purchase price", ["net debt", "netdebt"]),
+                    ("purchase price", ["working capital", "workingcapital", "wc"]),
+                    ("estimated purchase price", ["enterprise value", "enterprisevalue"]),
+                    ("actual purchase price", ["estimated purchase price", "estimatedpurchaseprice"]),
+                ]
+                
+                for pattern_source, pattern_targets in calculated_patterns:
+                    if pattern_source in source_name and any(pt in target_name for pt in pattern_targets):
+                        # Check if relationship already exists
+                        check_query = """
+                        MATCH (et1:EconomicTerm {id: $source_id})-[r:CALCULATED_FROM]->(et2:EconomicTerm {id: $target_id})
+                        RETURN r
+                        LIMIT 1
+                        """
+                        existing = self.neo4j.query(check_query, {
+                            "source_id": term_pair.get("source_id"),
+                            "target_id": term_pair.get("target_id")
+                        })
+                        
+                        if not existing:
+                            try:
+                                self._create_economic_relationship(
+                                    source_node={"id": term_pair.get("source_id"), "name": term_pair.get("source_name")},
+                                    target_node={"id": term_pair.get("target_id"), "name": term_pair.get("target_name")},
+                                    edge_type=EdgeType.CALCULATED_FROM,
+                                    properties={'inferred': True, 'confidence': 0.85, 'calculation_type': 'derived'}
+                                )
+                                summary["calculated_from_relationships"] = summary.get("calculated_from_relationships", 0) + 1
+                            except Exception as e:
+                                logger.debug(f"Could not create CALCULATED_FROM relationship: {e}")
+            
+            summary["total_relationships"] = (
+                summary["included_in_relationships"] + 
+                summary["governed_by_relationships"] + 
+                summary.get("calculated_from_relationships", 0)
+            )
+            
+            logger.info(f"Economic calculation graph built: {summary['total_relationships']} relationships "
+                       f"(IncludedIn: {summary['included_in_relationships']}, GovernedBy: {summary['governed_by_relationships']}, "
+                       f"CalculatedFrom: {summary.get('calculated_from_relationships', 0)})")
+            
+        except Exception as e:
+            logger.error(f"Error building economic calculation graph: {e}", exc_info=True)
+            
+        return summary
+    
+    def _find_or_create_economic_term(
+        self,
+        name: str,
+        document_id: str,
+        matter_id: Optional[str] = None,
+        properties: Optional[Dict[str, Any]] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Find or create an EconomicTerm node."""
+        # First, try to find existing node
+        query = """
+        MATCH (et:EconomicTerm)
+        WHERE et.document_id = $document_id
+          AND toLower(et.name) = toLower($name)
+        RETURN et.id as id, et.name as name
+        LIMIT 1
+        """
+        
+        result = self.neo4j.query(query, {"document_id": document_id, "name": name})
+        
+        if result:
+            return {"id": result[0]["id"], "name": result[0]["name"]}
+        
+        # Create new node if not found
+        import uuid
+        from datetime import datetime
+        et_id = str(uuid.uuid4())
+        et_props = {
+            "id": et_id,
+            "name": name,
+            "document_id": document_id,
+            "tenant_id": "default",
+            "created_at": datetime.now().isoformat(),
+            "updated_at": datetime.now().isoformat()
+        }
+        
+        # Add description if not provided, including actual value if available
+        if properties and "description" in properties:
+            et_props["description"] = properties["description"]
+        else:
+            # Try to get actual value from existing node or properties
+            actual_value = None
+            if properties and "value" in properties:
+                actual_value = properties["value"]
+            elif properties and "formula" in properties:
+                actual_value = properties["formula"]
+            
+            # Format value for display
+            value_display = ""
+            if actual_value is not None:
+                try:
+                    if isinstance(actual_value, (int, float)):
+                        if actual_value >= 1000000:
+                            value_display = f" (Value: ${actual_value/1000000:.2f}M)" if actual_value % 1000000 == 0 else f" (Value: ${actual_value:,.2f})"
+                        elif actual_value >= 1000:
+                            value_display = f" (Value: ${actual_value:,.2f})"
+                        else:
+                            value_display = f" (Value: {actual_value})"
+                    else:
+                        value_display = f" (Value: {actual_value})"
+                except (ValueError, TypeError):
+                    value_display = f" (Value: {actual_value})"
+            
+            # Generate description based on name
+            name_lower = name.lower()
+            if "purchase price" in name_lower or "price" in name_lower:
+                et_props["description"] = f"Purchase price calculation: {name}{value_display}. Typically calculated as Enterprise Value adjusted for Net Debt and Working Capital."
+            elif "enterprise value" in name_lower or "ev" in name_lower:
+                et_props["description"] = f"Enterprise value: {name}{value_display}. Base valuation before adjustments."
+            elif "working capital" in name_lower or "wc" in name_lower:
+                et_props["description"] = f"Working capital: {name}{value_display}. Subject to true-up adjustment post-closing."
+            elif "net debt" in name_lower:
+                et_props["description"] = f"Net debt: {name}{value_display}. Calculated based on 13-component definition."
+            elif "adjustment" in name_lower:
+                et_props["description"] = f"Price adjustment: {name}{value_display}. Post-closing adjustment mechanism."
+            else:
+                et_props["description"] = f"Economic term: {name}{value_display}"
+        
+        if matter_id:
+            et_props["matter_id"] = matter_id
+        
+        if properties:
+            et_props.update(properties)
+        
+        try:
+            self.neo4j.create_node(NodeType.ECONOMIC_TERM, et_props)
+            logger.debug(f"Created EconomicTerm node: {name}")
+            return {"id": et_id, "name": name}
+        except Exception as e:
+            logger.warning(f"Failed to create EconomicTerm node {name}: {e}")
+            return None
+    
+    def _create_economic_relationship(
+        self,
+        source_node: Dict[str, Any],
+        target_node: Dict[str, Any],
+        edge_type: EdgeType,
+        properties: Optional[Dict[str, Any]] = None
+    ) -> bool:
+        """Create an economic relationship between two EconomicTerm nodes."""
+        # Check if relationship already exists
+        check_query = f"""
+        MATCH (s:EconomicTerm {{id: $source_id}})-[r:{edge_type.value}]->(t:EconomicTerm {{id: $target_id}})
+        RETURN r
+        LIMIT 1
+        """
+        
+        existing = self.neo4j.query(check_query, {
+            "source_id": source_node["id"],
+            "target_id": target_node["id"]
+        })
+        
+        if existing:
+            return False  # Already exists
+        
+        # Infer edge properties
+        edge_props = self.edge_property_inferencer.infer_all_properties(
+            edge_type=edge_type,
+            source_node_type=NodeType.ECONOMIC_TERM,
+            target_node_type=NodeType.ECONOMIC_TERM
+        )
+        
+        if properties:
+            edge_props.update(properties)
+        
+        try:
+            success = self.neo4j.create_relationship(
+                source_id=source_node["id"],
+                target_id=target_node["id"],
+                edge_type=edge_type,
+                source_label=NodeType.ECONOMIC_TERM,
+                target_label=NodeType.ECONOMIC_TERM,
+                properties=edge_props
+            )
+            
+            if success:
+                logger.debug(f"Created {edge_type.value}: {source_node['name']} → {target_node['name']}")
+            
+            return success
+        except Exception as e:
+            logger.warning(f"Failed to create economic relationship: {e}")
+            return False
+    
+    def _create_nodes_from_document_parsing(
+        self,
+        parsed_data: Dict[str, Any],
+        document_id: str,
+        matter_id: Optional[str] = None,
+        tenant_id: str = "default"
+    ) -> int:
+        """
+        Create graph nodes from enhanced document parsing results (works for LOI, SPA, etc.).
+        
+        Creates nodes for:
+        - Definitions (DefinedTerm)
+        - Schedules (Schedule)
+        - Warranties (Obligation with warranty_type)
+        - Economic Terms (EconomicTerm)
+        - Conditions (ConditionPrecedent)
+        
+        Generic implementation - works with any document type.
+        
+        Returns:
+            Number of nodes created
+        """
+        nodes_created = 0
+        import uuid
+        from datetime import datetime
+        
+        try:
+            # 1. Create DefinedTerm nodes for all definitions
+            definitions = parsed_data.get('definitions', [])
+            for defn in definitions:
+                try:
+                    # Handle both dataclass instances and dicts
+                    if hasattr(defn, 'term'):
+                        term_name = defn.term
+                        definition_text = defn.definition
+                        clause_num = getattr(defn, 'clause_number', '1.1')
+                        page_num = getattr(defn, 'page_number', 1)
+                        confidence = getattr(defn, 'confidence', 0.9)
+                    else:
+                        term_name = defn.get('term', '')
+                        definition_text = defn.get('definition', '')
+                        clause_num = defn.get('clause_number', '1.1')
+                        page_num = defn.get('page_number', 1)
+                        confidence = defn.get('confidence', 0.9)
+                    
+                    if not term_name or not definition_text:
+                        continue
+                    
+                    def_id = str(uuid.uuid4())
+                    def_props = {
+                        "id": def_id,
+                        "name": term_name,
+                        "definition": definition_text,
+                        "document_id": document_id,
+                        "tenant_id": tenant_id,
+                        "clause_number": clause_num,
+                        "page_number": page_num,
+                        "confidence": confidence,
+                        "source": "enhanced_document_parser",
+                        "created_at": datetime.now().isoformat(),
+                        "updated_at": datetime.now().isoformat()
+                    }
+                    if matter_id:
+                        def_props["matter_id"] = matter_id
+                    
+                    # Check if already exists (by name, not schedule_number)
+                    existing = self.neo4j.query(
+                        "MATCH (dt:DefinedTerm) WHERE dt.document_id = $document_id AND dt.name = $name RETURN dt.id LIMIT 1",
+                        {"document_id": document_id, "name": term_name}
+                    )
+                    if not existing:
+                        self.neo4j.create_node(NodeType.DEFINED_TERM, def_props)
+                        nodes_created += 1
+                        logger.debug(f"Created DefinedTerm: {term_name}")
+                except Exception as e:
+                    logger.warning(f"Failed to create DefinedTerm node: {e}")
+                    import traceback
+                    traceback.print_exc()
+            
+            # 2. Create Schedule nodes
+            schedules = parsed_data.get('schedules', [])
+            for sched in schedules:
+                try:
+                    # Handle both dataclass instances and dicts
+                    if hasattr(sched, 'schedule_number'):
+                        sched_num = sched.schedule_number
+                        sched_name = getattr(sched, 'schedule_name', f"Schedule {sched_num}")
+                        description = getattr(sched, 'description', '')
+                        referenced_in = getattr(sched, 'referenced_in_clause', '')
+                    else:
+                        sched_num = sched.get('schedule_number', '')
+                        sched_name = sched.get('schedule_name', f"Schedule {sched_num}")
+                        description = sched.get('description', '')
+                        referenced_in = sched.get('referenced_in_clause', '')
+                    
+                    if not sched_num:
+                        continue
+                    
+                    schedule_name = sched_name if sched_name else f"Schedule {sched_num}"
+                    sched_id = str(uuid.uuid4())
+                    sched_props = {
+                        "id": sched_id,
+                        "name": schedule_name,
+                        "schedule_type": "General",  # Default type
+                        "description": description,
+                        "document_id": document_id,
+                        "tenant_id": tenant_id,
+                        "supplements_clause": referenced_in,
+                        "source": "enhanced_document_parser",
+                        "created_at": datetime.now().isoformat(),
+                        "updated_at": datetime.now().isoformat()
+                    }
+                    if matter_id:
+                        sched_props["matter_id"] = matter_id
+                    
+                    # Check if already exists (by name, not schedule_number to avoid property warnings)
+                    existing = self.neo4j.query(
+                        "MATCH (s:Schedule) WHERE s.document_id = $document_id AND s.name = $name RETURN s.id LIMIT 1",
+                        {"document_id": document_id, "name": schedule_name}
+                    )
+                    if not existing:
+                        self.neo4j.create_node(NodeType.SCHEDULE, sched_props)
+                        nodes_created += 1
+                        logger.debug(f"Created Schedule: {schedule_name}")
+                except Exception as e:
+                    logger.warning(f"Failed to create Schedule node: {e}")
+                    import traceback
+                    traceback.print_exc()
+            
+            # 3. Create Obligation nodes for warranties
+            warranties = parsed_data.get('warranties', [])
+            for warranty in warranties:
+                try:
+                    # Handle both dataclass instances and dicts
+                    if hasattr(warranty, 'warranty_number'):
+                        warranty_num = warranty.warranty_number
+                        warranty_title = getattr(warranty, 'warranty_title', 'Warranty')
+                        warranty_text = getattr(warranty, 'warranty_text', '')
+                        qualifiers = getattr(warranty, 'qualifiers', [])
+                        survival_period = getattr(warranty, 'survival_period', None)
+                    else:
+                        warranty_num = warranty.get('warranty_number', '')
+                        warranty_title = warranty.get('warranty_title', 'Warranty')
+                        warranty_text = warranty.get('warranty_text', '')
+                        qualifiers = warranty.get('qualifiers', [])
+                        survival_period = warranty.get('survival_period', None)
+                    
+                    if not warranty_num or not warranty_text:
+                        continue
+                    
+                    # Determine warranty type
+                    warranty_num_parts = warranty_num.split('.')
+                    if len(warranty_num_parts) > 1:
+                        try:
+                            num = float(warranty_num_parts[1])
+                            if num <= 3:
+                                warranty_type = 'Fundamental'
+                            elif num >= 15:
+                                warranty_type = 'Tax'
+                            else:
+                                warranty_type = 'Business'
+                        except (ValueError, IndexError):
+                            warranty_type = 'Business'
+                    else:
+                        warranty_type = 'Business'
+                    
+                    obl_id = str(uuid.uuid4())
+                    warranty_name = f"{warranty_title} ({warranty_num})" if warranty_title else f"Warranty {warranty_num}"
+                    obl_props = {
+                        "id": obl_id,
+                        "name": warranty_name,
+                        "description": warranty_text[:500],  # Limit length
+                        "obligation_type": "warranty",
+                        "warranty_type": warranty_type,
+                        "qualifiers": qualifiers if isinstance(qualifiers, list) else [],
+                        "survival_period": survival_period or ('36 months' if warranty_type == 'Fundamental' else '18 months'),
+                        "document_id": document_id,
+                        "tenant_id": tenant_id,
+                        "source": "enhanced_document_parser",
+                        "created_at": datetime.now().isoformat(),
+                        "updated_at": datetime.now().isoformat()
+                    }
+                    if matter_id:
+                        obl_props["matter_id"] = matter_id
+                    
+                    # Check if already exists (by name, not warranty_number to avoid property warnings)
+                    existing = self.neo4j.query(
+                        "MATCH (obl:Obligation) WHERE obl.document_id = $document_id AND obl.name = $name RETURN obl.id LIMIT 1",
+                        {"document_id": document_id, "name": warranty_name}
+                    )
+                    if not existing:
+                        self.neo4j.create_node(NodeType.OBLIGATION, obl_props)
+                        nodes_created += 1
+                        logger.debug(f"Created Warranty: {warranty_name}")
+                except Exception as e:
+                    logger.warning(f"Failed to create Warranty node: {e}")
+                    import traceback
+                    traceback.print_exc()
+            
+            # 4. Create EconomicTerm nodes
+            economic_terms = parsed_data.get('economic_terms', [])
+            for econ_term in economic_terms:
+                try:
+                    # Handle both dataclass instances and dicts
+                    if hasattr(econ_term, 'name'):
+                        term_name = econ_term.name
+                        value = getattr(econ_term, 'value', 0.0)
+                        currency = getattr(econ_term, 'currency', 'EUR')
+                        description = getattr(econ_term, 'description', '')
+                    else:
+                        term_name = econ_term.get('name', '')
+                        value = econ_term.get('value', 0.0)
+                        currency = econ_term.get('currency', 'EUR')
+                        description = econ_term.get('description', '')
+                    
+                    if not term_name:
+                        continue
+                    
+                    et_node = self._find_or_create_economic_term(
+                        name=term_name,
+                        document_id=document_id,
+                        matter_id=matter_id,
+                        properties={
+                            "value": value,
+                            "currency": currency,
+                            "calculation_methodology": description or "Extracted from document",
+                            "is_baseline": False,
+                            "is_estimate": False,
+                            "source": "enhanced_document_parser"
+                        }
+                    )
+                    if et_node:
+                        nodes_created += 1
+                        logger.debug(f"Created/Found EconomicTerm: {term_name}")
+                except Exception as e:
+                    logger.warning(f"Failed to create EconomicTerm node: {e}")
+                    import traceback
+                    traceback.print_exc()
+            
+            # 5. Create ConditionPrecedent nodes
+            conditions = parsed_data.get('conditions', [])
+            for cond in conditions:
+                try:
+                    # Handle both dataclass instances and dicts
+                    if hasattr(cond, 'name'):
+                        cond_name = cond.name
+                        cond_number = getattr(cond, 'number', '')
+                        cond_description = getattr(cond, 'description', '')
+                        cond_waivable = getattr(cond, 'waivable', False)
+                    else:
+                        cond_name = cond.get('name', '')
+                        cond_number = cond.get('number', '')
+                        cond_description = cond.get('description', '')
+                        cond_waivable = cond.get('waivable', False)
+                    
+                    if not cond_name:
+                        continue
+                    
+                    cond_id = str(uuid.uuid4())
+                    cond_props = {
+                        "id": cond_id,
+                        "name": cond_name,
+                        "description": cond_description[:500] if cond_description else '',  # Limit length
+                        "waivable": cond_waivable,
+                        "blocking_type": "mandatory" if not cond_waivable else "waivable",
+                        "document_id": document_id,
+                        "tenant_id": tenant_id,
+                        "source": "enhanced_document_parser",
+                        "created_at": datetime.now().isoformat(),
+                        "updated_at": datetime.now().isoformat()
+                    }
+                    if matter_id:
+                        cond_props["matter_id"] = matter_id
+                    
+                    # Check if already exists (by name, not condition_number to avoid property warnings)
+                    existing = self.neo4j.query(
+                        "MATCH (cp:ConditionPrecedent) WHERE cp.document_id = $document_id AND cp.name = $name RETURN cp.id LIMIT 1",
+                        {"document_id": document_id, "name": cond_name}
+                    )
+                    if not existing:
+                        self.neo4j.create_node(NodeType.CONDITION_PRECEDENT, cond_props)
+                        nodes_created += 1
+                        logger.debug(f"Created ConditionPrecedent: {cond_name}")
+                except Exception as e:
+                    logger.warning(f"Failed to create ConditionPrecedent node: {e}")
+                    import traceback
+                    traceback.print_exc()
+            
+            logger.info(f"Enhanced document parsing created {nodes_created} nodes total")
+            return nodes_created
+            
+        except Exception as e:
+            logger.error(f"Error creating nodes from document parsing: {e}", exc_info=True)
+            return 0
+    
+    def _create_nodes_from_schema_extraction(
+        self,
+        schema_results: Dict[str, Any],
+        document_id: str,
+        matter_id: Optional[str] = None,
+        tenant_id: str = "default",
+        document_type: Optional[str] = None
+    ) -> int:
+        """
+        Create graph nodes from schema-guided extraction results.
+        
+        Maps schema entities to ontology nodes:
+        - PurchasePrice -> EconomicTerm
+        - Currency -> EconomicTerm property
+        - Buyer/Seller -> Party nodes
+        - IndemnityCap, BasketType, SurvivalPeriod -> SPA module nodes
+        - ClosingDate -> TimingConcept or EventConcept
+        
+        Args:
+            schema_results: Results from SchemaGuidedExtractor.extract_with_schema()
+            document_id: Document ID
+            matter_id: Optional matter ID
+            tenant_id: Tenant ID
+            document_type: Document type
+        
+        Returns:
+            Number of nodes created
+        """
+        nodes_created = 0
+        entities = schema_results.get("entities", {})
+        confidence_scores = schema_results.get("confidence_scores", {})
+        evidence_spans = schema_results.get("evidence_spans", {})
+        
+        # Log extracted entities for debugging
+        logger.info(f"Schema extraction results: {len(entities)} entities extracted")
+        for entity_name, entity_value in entities.items():
+            logger.debug(f"  - {entity_name}: {entity_value} (confidence: {confidence_scores.get(entity_name, 'N/A')})")
+        
+        try:
+            # 1. Map PurchasePrice to EconomicTerm
+            if "PurchasePrice" in entities and entities["PurchasePrice"]:
+                try:
+                    purchase_price = entities["PurchasePrice"]
+                    currency = entities.get("Currency", "USD")
+                    
+                    # Normalize purchase price value
+                    if isinstance(purchase_price, str):
+                        # Remove currency symbols, commas
+                        import re
+                        cleaned = re.sub(r'[^\d.]', '', purchase_price)
+                        try:
+                            purchase_price = float(cleaned)
+                        except:
+                            purchase_price = 0.0
+                    
+                    if purchase_price and purchase_price > 0:
+                        # Check if PurchasePrice already exists (created by generic extraction)
+                        existing_price = self.neo4j.query(
+                            """
+                            MATCH (et:EconomicTerm)
+                            WHERE et.document_id = $document_id 
+                              AND toLower(et.name) CONTAINS 'purchase' 
+                              AND toLower(et.name) CONTAINS 'price'
+                            RETURN et.id LIMIT 1
+                            """,
+                            {"document_id": document_id}
+                        )
+                        
+                        if not existing_price:
+                            et_node = self._find_or_create_economic_term(
+                                name="Purchase Price",
+                                document_id=document_id,
+                                matter_id=matter_id,
+                                properties={
+                                    "value": purchase_price,
+                                    "currency": currency,
+                                    "value_type": "monetary",
+                                    "calculation_methodology": "Extracted via schema-guided extraction",
+                                    "is_baseline": True,
+                                    "is_estimate": False,
+                                    "source": "schema_guided_extraction",
+                                    "confidence": confidence_scores.get("PurchasePrice", 0.7)
+                                }
+                            )
+                            if et_node:
+                                nodes_created += 1
+                                logger.info(f"✓ Created EconomicTerm (PurchasePrice) from schema: {purchase_price} {currency}")
+                            else:
+                                logger.debug(f"PurchasePrice already exists or could not be created")
+                        else:
+                            logger.debug(f"PurchasePrice already exists (created by generic extraction), skipping schema creation")
+                except Exception as e:
+                    logger.warning(f"Error creating EconomicTerm for PurchasePrice: {e}")
+            
+            # 2. Map Buyer and Seller to Party nodes
+            for party_role, party_name in [("Buyer", entities.get("Buyer")), ("Seller", entities.get("Seller"))]:
+                if party_name and str(party_name).strip() and str(party_name).strip() not in ["[●]", "●", "N/A", "None"]:
+                    try:
+                        # Create Party node
+                        # Normalize party name for ID generation
+                        normalized_name = str(party_name).strip().lower()
+                        party_id = self.deterministic_id_service.generate_party_id(normalized_name)
+                        party_props = {
+                            "id": party_id,
+                            "name": str(party_name).strip(),
+                            "party_type": party_role.lower(),
+                            "document_id": document_id,
+                            "tenant_id": tenant_id,
+                            "source": "schema_guided_extraction",
+                            "confidence": confidence_scores.get(party_role, 0.7),
+                            "created_at": datetime.now().isoformat(),
+                            "updated_at": datetime.now().isoformat()
+                        }
+                        if matter_id:
+                            party_props["matter_id"] = matter_id
+                        
+                        # Check if party already exists
+                        existing = self.neo4j.query(
+                            "MATCH (p:Party) WHERE p.id = $party_id RETURN p.id LIMIT 1",
+                            {"party_id": party_id}
+                        )
+                        if not existing:
+                            self.neo4j.create_node(NodeType.PARTY, party_props)
+                            nodes_created += 1
+                            logger.debug(f"Created Party ({party_role}) from schema: {party_name}")
+                    except Exception as e:
+                        logger.warning(f"Error creating Party node for {party_role}: {e}")
+                        continue
+            
+            # 3. Map IndemnityCap, BasketType, SurvivalPeriod to SPA module nodes
+            if "IndemnityCap" in entities and entities["IndemnityCap"]:
+                try:
+                    cap_value = entities["IndemnityCap"]
+                    if isinstance(cap_value, (int, float)):
+                        cap_id = self.deterministic_id_service.generate_node_id(
+                            NodeType.CAP,
+                            {"name": "Indemnity Cap", "value": cap_value, "document_id": document_id}
+                        )
+                        cap_props = {
+                            "id": cap_id,
+                            "name": "Indemnity Cap",
+                            "value": cap_value,
+                            "value_type": "percentage",
+                            "document_id": document_id,
+                            "tenant_id": tenant_id,
+                            "source": "schema_guided_extraction",
+                            "confidence": confidence_scores.get("IndemnityCap", 0.7),
+                            "created_at": datetime.now().isoformat(),
+                            "updated_at": datetime.now().isoformat()
+                        }
+                        if matter_id:
+                            cap_props["matter_id"] = matter_id
+                        
+                        existing = self.neo4j.query(
+                            "MATCH (c:CAP) WHERE c.id = $cap_id RETURN c.id LIMIT 1",
+                            {"cap_id": cap_id}
+                        )
+                        if not existing:
+                            self.neo4j.create_node(NodeType.CAP, cap_props)
+                            nodes_created += 1
+                            logger.debug(f"Created CAP (IndemnityCap) from schema: {cap_value}")
+                except Exception as e:
+                    logger.warning(f"Error creating CAP node for IndemnityCap: {e}")
+            
+            if "BasketType" in entities and entities["BasketType"]:
+                try:
+                    basket_type = entities["BasketType"]
+                    basket_id = self.deterministic_id_service.generate_node_id(
+                        NodeType.BASKET,
+                        {"name": "Basket", "type": basket_type, "document_id": document_id}
+                    )
+                    basket_props = {
+                        "id": basket_id,
+                        "name": "Basket",
+                        "basket_type": str(basket_type).lower(),
+                        "document_id": document_id,
+                        "tenant_id": tenant_id,
+                        "source": "schema_guided_extraction",
+                        "confidence": confidence_scores.get("BasketType", 0.7),
+                        "created_at": datetime.now().isoformat(),
+                        "updated_at": datetime.now().isoformat()
+                    }
+                    if matter_id:
+                        basket_props["matter_id"] = matter_id
+                    
+                    existing = self.neo4j.query(
+                        "MATCH (b:BASKET) WHERE b.id = $basket_id RETURN b.id LIMIT 1",
+                        {"basket_id": basket_id}
+                    )
+                    if not existing:
+                        self.neo4j.create_node(NodeType.BASKET, basket_props)
+                        nodes_created += 1
+                        logger.debug(f"Created BASKET (BasketType) from schema: {basket_type}")
+                except Exception as e:
+                    logger.warning(f"Error creating BASKET node for BasketType: {e}")
+            
+            if "SurvivalPeriod" in entities and entities["SurvivalPeriod"]:
+                try:
+                    survival = entities["SurvivalPeriod"]
+                    survival_id = self.deterministic_id_service.generate_node_id(
+                        NodeType.SURVIVAL_PERIOD,
+                        {"name": "Survival Period", "period": str(survival), "document_id": document_id}
+                    )
+                    survival_props = {
+                        "id": survival_id,
+                        "name": "Survival Period",
+                        "period": str(survival),
+                        "document_id": document_id,
+                        "tenant_id": tenant_id,
+                        "source": "schema_guided_extraction",
+                        "confidence": confidence_scores.get("SurvivalPeriod", 0.7),
+                        "created_at": datetime.now().isoformat(),
+                        "updated_at": datetime.now().isoformat()
+                    }
+                    if matter_id:
+                        survival_props["matter_id"] = matter_id
+                    
+                    existing = self.neo4j.query(
+                        "MATCH (s:SURVIVAL_PERIOD) WHERE s.id = $survival_id RETURN s.id LIMIT 1",
+                        {"survival_id": survival_id}
+                    )
+                    if not existing:
+                        self.neo4j.create_node(NodeType.SURVIVAL_PERIOD, survival_props)
+                        nodes_created += 1
+                        logger.debug(f"Created SURVIVAL_PERIOD from schema: {survival}")
+                except Exception as e:
+                    logger.warning(f"Error creating SURVIVAL_PERIOD node: {e}")
+            
+            # 4. Map ClosingDate to TimingConcept
+            if "ClosingDate" in entities:
+                closing_date = entities["ClosingDate"]
+                # Check if value is valid (not None, empty, or placeholder)
+                if closing_date and str(closing_date).strip() and str(closing_date).strip() not in ["[●]", "●", "N/A", "None", "null", ""]:
+                    try:
+                        closing_date_str = str(closing_date).strip()
+                        timing_id = self.deterministic_id_service.generate_node_id(
+                            NodeType.TIMING_CONCEPT,
+                            {"name": "Closing Date", "document_id": document_id, "date_value": closing_date_str}
+                        )
+                        timing_props = {
+                            "id": timing_id,
+                            "name": "Closing Date",
+                            "date_value": closing_date_str,
+                            "concept_type": "closing_date",
+                            "document_id": document_id,
+                            "tenant_id": tenant_id,
+                            "source": "schema_guided_extraction",
+                            "confidence": confidence_scores.get("ClosingDate", 0.7),
+                            "created_at": datetime.now().isoformat(),
+                            "updated_at": datetime.now().isoformat()
+                        }
+                        if matter_id:
+                            timing_props["matter_id"] = matter_id
+                        
+                        # Add evidence spans if available
+                        if "ClosingDate" in evidence_spans:
+                            timing_props["evidence_spans"] = evidence_spans["ClosingDate"]
+                        
+                        existing = self.neo4j.query(
+                            "MATCH (t:TimingConcept) WHERE t.id = $timing_id RETURN t.id LIMIT 1",
+                            {"timing_id": timing_id}
+                        )
+                        if not existing:
+                            self.neo4j.create_node(NodeType.TIMING_CONCEPT, timing_props)
+                            nodes_created += 1
+                            logger.info(f"✓ Created TimingConcept (ClosingDate) from schema: {closing_date_str}")
+                        else:
+                            logger.debug(f"TimingConcept (ClosingDate) already exists: {timing_id}")
+                    except Exception as e:
+                        logger.warning(f"Error creating TimingConcept for ClosingDate '{closing_date}': {e}")
+                else:
+                    logger.debug(f"Skipping ClosingDate - invalid value: {closing_date}")
+            
+            # 5. Map other entities (Covenants, RepresentationsWarranties, etc.)
+            # These are extracted but may not need separate nodes if they're already captured
+            other_entities = ["Covenants", "RepresentationsWarranties", "ConditionsPrecedent"]
+            for entity_name in other_entities:
+                if entity_name in entities and entities[entity_name]:
+                    logger.debug(f"Schema extracted {entity_name}: {entities[entity_name]} (may be captured by other extraction methods)")
+            
+            # Summary logging
+            logger.info(f"Schema-guided extraction summary:")
+            logger.info(f"  - Entities extracted: {len(entities)}")
+            logger.info(f"  - Nodes created: {nodes_created}")
+            logger.info(f"  - PurchasePrice: {'✓' if 'PurchasePrice' in entities and entities['PurchasePrice'] else '✗'}")
+            logger.info(f"  - Buyer: {'✓' if 'Buyer' in entities and entities.get('Buyer') else '✗'}")
+            logger.info(f"  - Seller: {'✓' if 'Seller' in entities and entities.get('Seller') else '✗'}")
+            logger.info(f"  - ClosingDate: {'✓' if 'ClosingDate' in entities and entities.get('ClosingDate') and str(entities.get('ClosingDate')).strip() not in ['[●]', '●', 'N/A', 'None', 'null', ''] else '✗'}")
+            logger.info(f"  - IndemnityCap: {'✓' if 'IndemnityCap' in entities and entities.get('IndemnityCap') else '✗'}")
+            logger.info(f"  - BasketType: {'✓' if 'BasketType' in entities and entities.get('BasketType') else '✗'}")
+            logger.info(f"  - SurvivalPeriod: {'✓' if 'SurvivalPeriod' in entities and entities.get('SurvivalPeriod') else '✗'}")
+            
+            return nodes_created
+            
+        except Exception as e:
+            logger.error(f"Error creating nodes from schema extraction: {e}", exc_info=True)
+            import traceback
+            traceback.print_exc()
+            return 0
 

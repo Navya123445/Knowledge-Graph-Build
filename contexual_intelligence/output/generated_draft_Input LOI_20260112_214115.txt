@@ -1,0 +1,401 @@
+# STOCK PURCHASE AGREEMENT
+
+This Stock Purchase Agreement (the “Agreement”) is made and entered into as of the date first written above by and among:
+
+**Seller:** Nord Globe AB, a company incorporated under the laws of Sweden (“Seller”);
+
+**Buyer:** Athena Capital Partners LOI, a limited liability partnership incorporated under the laws of England and Wales (“Buyer”);
+
+**Target Company:** Zephyr Technologies AB, a company incorporated under the laws of Sweden (the “Target Company”).
+
+---
+
+## RECITALS
+
+WHEREAS, Seller owns all of the issued and outstanding shares (the “Shares”) of the Target Company;
+
+WHEREAS, Buyer desires to purchase from Seller, and Seller desires to sell to Buyer, all of the Shares in the Target Company on the terms and subject to the conditions set forth in this Agreement;
+
+WHEREAS, the Target Company is engaged in the business of the development and sale of the Products (the “Business”);
+
+WHEREAS, the parties intend to effect the legal and operational separation of the Business from Seller’s retained group pursuant to a detailed Carve-Out Step Plan annexed hereto;
+
+NOW, THEREFORE, in consideration of the mutual covenants and agreements contained herein, the parties agree as follows:
+
+---
+
+## TABLE OF CONTENTS
+
+1. DEFINITIONS, CONSTRUCTION AND INTERPRETATION  
+2. PURCHASE AND SALE  
+3. PURCHASE PRICE AND PAYMENT  
+4. CONDITIONS PRECEDENT  
+5. CLOSING  
+6. WARRANTIES OF THE SELLER  
+7. WARRANTIES OF THE BUYER  
+8. COVENANTS  
+9. INDEMNIFICATION  
+10. TAX MATTERS  
+11. GENERAL PROVISIONS  
+12. GOVERNING LAW AND DISPUTE RESOLUTION  
+
+**List of Schedules**  
+Schedule 1 – General
+
+---
+
+## 1. DEFINITIONS, CONSTRUCTION AND INTERPRETATION
+
+### 1.1 Definitions
+
+In this Agreement, unless the context otherwise requires, the following terms shall have the meanings set forth below:
+
+- **“AccountingExpert”** means an expert from a reputable international accounting firm, that is not currently performing auditing or other services to any of the Parties or their Affiliates, either jointly appointed by the Parties or, failing agreement within ten (10) Business Days, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **“ApplicableLaw”** means the law applicable to this Agreement.
+
+- **“Basket Amount”** means EUR 5.30.
+
+- **“Basket Type”** means a tipping basket.
+
+- **“Business”** means the development and sale of the Products.
+
+- **“BusinessDay”** means a day other than a Saturday, Sunday or public holiday in England and Wales.
+
+- **“CarveOutCommittee”** means the joint committee established by the Parties to oversee and coordinate the Carve-Out, consisting of equal representatives appointed by Seller and Buyer.
+
+- **“CarveOutExpert”** means an expert in carve-out matters from a reputable international firm, jointly appointed by the Parties or, failing agreement, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **“CarveOutStepPlan”** means the detailed plan set forth in Schedule 8.1.1 identifying the actions required to effectuate the Carve-Out.
+
+- **“De Minimis Threshold”** means 0.75% of the Base Purchase Price.
+
+- **“DisclosedInformation”** means the material made available in Schedule 1.1DI.
+
+- **“EffectiveTime”** means 12:01 a.m. on the Closing Date.
+
+- **“Encumbrance”** means any encumbrance including mortgage, charge, pledge, lien or other security interest.
+
+- **“FairlyDisclosed”** means having disclosed in writing in such a manner and with sufficient detail and in such context so that, on a review of the relevant documentation by the recipient together with its professional third party advisors, such recipient would be in a position to make a reasonable assessment of the nature, scope and consequences of the matter disclosed.
+
+- **“Knowledge”** means, with respect to Seller, the actual knowledge of the key members of the Seller’s management team after reasonable inquiry.
+
+- **“LongStopDate”** means the date falling twelve (12) months after the Signing Date, or such later date as the Parties may agree in writing.
+
+- **“Loss”** means, without duplication, any and all direct losses, damages, liabilities, costs and expenses (including reasonable attorney fees and costs), settlements, judgments, charges, fines, penalties, interest and environmental remediation costs, and any reasonably foreseeable consequential losses.
+
+- **“OrdinaryCourseOfBusiness”** means the ordinary course of business consistent with past practice.
+
+- **“SigningDate”** means the date of execution of this Agreement.
+
+- **“Survival Period (General)”** means six (6) months following the Closing Date.
+
+- **“Survival Period (Tax and Fundamental Representations)”** means seven (7) years following the Closing Date.
+
+- **“Target Company”** means Zephyr Technologies AB.
+
+- **“Transaction”** means the purchase and sale of the Shares pursuant to this Agreement.
+
+### 1.2 Construction and Interpretation
+
+(a) The headings in this Agreement are for convenience only and shall not affect its interpretation.
+
+(b) Words importing the singular include the plural and vice versa.
+
+(c) References to any agreement or document shall be to such agreement or document as amended, supplemented or restated from time to time.
+
+---
+
+## 2. PURCHASE AND SALE
+
+### 2.1 Sale and Purchase of Shares
+
+Subject to the terms and conditions of this Agreement, Seller agrees to sell, assign, transfer and deliver to Buyer, and Buyer agrees to purchase from Seller, all of the issued and outstanding shares of the Target Company (the “Shares”), free and clear of all Encumbrances, on the Closing Date.
+
+### 2.2 Transfer of Control
+
+The transfer of the Shares shall constitute the entire acquisition of the Target Company and the Business conducted thereby.
+
+---
+
+## 3. PURCHASE PRICE AND PAYMENT
+
+### 3.1 Purchase Price
+
+The aggregate purchase price for the Shares (the “Base Purchase Price”) shall be EUR 52,000,000.00 (fifty-two million euros).
+
+### 3.2 Payment Terms
+
+(a) The Base Purchase Price shall be paid by Buyer to Seller as follows:
+
+(i) An initial payment of EUR 47,000,000.00 shall be paid on the Closing Date by wire transfer of immediately available funds to a bank account designated by Seller.
+
+(ii) A deferred consideration amount of EUR 5,000,000.00 shall be paid twelve (12) months following the Closing Date.
+
+### 3.3 Purchase Price Adjustments
+
+(a) The Base Purchase Price shall be subject to customary adjustments consistent with market practice for transactions of similar size and complexity, including adjustments for Net Debt, cash, and normalized Working Capital.
+
+(b) The mechanics and detailed calculation of such adjustments shall be set forth in the definitive Share Purchase Agreement.
+
+---
+
+## 4. CONDITIONS PRECEDENT
+
+The obligations of Buyer to consummate the transactions contemplated by this Agreement are subject to the satisfaction or waiver of the following conditions precedent on or before the Closing Date:
+
+### 4.1 Carve-Out Completion
+
+Seller shall have completed all actions marked with an asterisk (*) in the Carve-Out Step Plan (Schedule 8.1.1).
+
+---
+
+## 5. CLOSING
+
+### 5.1 Closing Date and Place
+
+The closing of the transactions contemplated by this Agreement (the “Closing”) shall take place at the offices of Athena Capital Partners LOI or such other place as the Parties may agree, on a date mutually agreed by the Parties, but no later than the LongStopDate.
+
+### 5.2 Deliveries at Closing
+
+At the Closing:
+
+(a) Seller shall deliver to Buyer:
+
+(i) Share certificates representing the Shares, duly endorsed or accompanied by stock powers duly executed in blank;
+
+(ii) Resignations of directors and officers of the Target Company as reasonably requested by Buyer;
+
+(iii) All other documents reasonably necessary to transfer the Shares free and clear of Encumbrances.
+
+(b) Buyer shall deliver to Seller the initial payment of the Base Purchase Price as set forth in Section 3.2.
+
+---
+
+## 6. WARRANTIES OF THE SELLER
+
+### 6.1 General Warranties
+
+Seller represents and warrants to Buyer as of the date of this Agreement and as of the Closing Date that:
+
+(a) Seller is the sole legal and beneficial owner of the Shares, free and clear of all Encumbrances.
+
+(b) The Target Company is duly incorporated and validly existing under the laws of Sweden and has all requisite corporate power and authority to own its assets and conduct its business as presently conducted.
+
+(c) The execution, delivery and performance of this Agreement by Seller have been duly authorized by all necessary corporate action.
+
+(d) The Shares constitute all of the issued and outstanding shares of the Target Company.
+
+(e) The Target Company’s financial statements fairly present its financial condition in all material respects.
+
+(f) The Business is conducted in the OrdinaryCourseOfBusiness consistent with past practice.
+
+### 6.2 Fundamental and Tax Warranties
+
+Seller further represents and warrants that the fundamental and tax-related representations set forth in Schedule 6.2 are true and correct in all material respects as of the Closing Date.
+
+### 6.3 Disclosure
+
+Seller has FairlyDisclosed all material information in the Disclosure Schedules attached hereto.
+
+---
+
+## 7. WARRANTIES OF THE BUYER
+
+Buyer represents and warrants to Seller that:
+
+(a) Buyer is duly organized, validly existing and in good standing under the laws of England and Wales.
+
+(b) Buyer has full power and authority to enter into and perform its obligations under this Agreement.
+
+(c) The execution, delivery and performance of this Agreement by Buyer have been duly authorized by all necessary action.
+
+---
+
+## 8. COVENANTS
+
+### 8.1 Pre-Closing Covenants
+
+(a) Seller shall conduct the Business in the OrdinaryCourseOfBusiness consistent with past practice and shall not take any action that would materially adversely affect the Business or the value of the Shares.
+
+(b) Seller shall provide Buyer and its representatives reasonable access to the Business, books, records, and personnel for purposes of confirming the status of the Business and the Shares.
+
+### 8.2 Carve-Out Commitments
+
+(a) The Parties shall cooperate in good faith to effectuate the Carve-Out of the Business from Seller’s retained group in accordance with the CarveOutStepPlan.
+
+(b) Seller shall use commercially reasonable efforts to complete all actions marked with an asterisk (*) in the CarveOutStepPlan prior to Closing.
+
+(c) The CarveOutCommittee shall oversee and coordinate the Carve-Out process.
+
+### 8.3 Post-Closing Covenants
+
+(a) Seller agrees that for a period of six (6) months following Closing, it shall not compete with the Business in the Nordic technology sector.
+
+(b) Both Parties agree to consult and obtain prior written approval before making any public announcements regarding the Transaction.
+
+### 8.4 Confidentiality
+
+Each Party agrees to keep confidential and not disclose to any third party any confidential information received from the other Party in connection with the Transaction, except as required by law or with prior written consent.
+
+---
+
+## 9. CONDITIONS PRECEDENT
+
+The obligations of Buyer to consummate the transactions contemplated by this Agreement are subject to the satisfaction or waiver of the following condition precedent:
+
+- Seller shall have completed all actions marked with an asterisk (*) in the Carve-Out Step Plan (Schedule 8.1.1).
+
+---
+
+## 10. INDEMNIFICATION
+
+### 10.1 Indemnification Obligations
+
+Seller shall indemnify and hold harmless Buyer and its Affiliates from and against any and all Losses arising out of or resulting from:
+
+(a) Any breach of any representation, warranty, covenant or agreement of Seller contained in this Agreement;
+
+(b) Any pre-Closing taxes or liabilities of the Target Company;
+
+(c) Any liabilities or obligations relating to the Business prior to the Closing Date.
+
+### 10.2 Basket and Deductible
+
+(a) The indemnification claims shall be subject to a tipping basket in the amount of EUR 5.30 (the “Basket Amount”).
+
+(b) This means that Seller shall be liable for all Losses once the aggregate amount of Losses exceeds EUR 5.30.
+
+### 10.3 De Minimis Threshold
+
+Claims for indemnification shall only be made for individual Losses exceeding 0.75% of the Base Purchase Price.
+
+### 10.4 Cap on Liability
+
+(a) The aggregate liability of Seller for breaches of Business Warranties shall be capped at 83.82% of the Base Purchase Price.
+
+(b) The aggregate liability of Seller for breaches of Fundamental and Tax Warranties shall be capped at 77.0% of the Base Purchase Price.
+
+### 10.5 Survival Periods
+
+(a) General representations and warranties shall survive for six (6) months following the Closing Date.
+
+(b) Specific indemnities relating to Tax Covenant Claims and Environmental Matters shall survive for six (6) years post-Closing.
+
+(c) All tax-related representations and covenants shall survive for seven (7) years post-Closing.
+
+### 10.6 Fraud and Willful Misconduct
+
+No limitation on liability shall apply to claims arising from fraud, willful misconduct, or willful breach by Seller or its Representatives.
+
+### 10.7 Indemnity Undertakings
+
+Seller shall provide Buyer with written indemnity undertakings reasonably satisfactory to Buyer for all costs, expenses, and potential liabilities.
+
+---
+
+## 11. TAX MATTERS
+
+### 11.1 Tax Covenant
+
+Seller covenants to indemnify Buyer against any pre-Closing tax liabilities of the Target Company and any Actual Tax Liabilities arising from the Carve-Out actions.
+
+### 11.2 Tax Returns and Cooperation
+
+(a) Seller shall be responsible for all tax filings and payments relating to periods prior to the Closing Date.
+
+(b) Buyer shall be responsible for all tax filings and payments relating to periods after the Closing Date.
+
+(c) The Parties shall cooperate and provide each other with information reasonably necessary for tax compliance.
+
+### 11.3 Tax Refunds and Transfer Taxes
+
+Any tax refunds, transfer taxes, or similar amounts arising from the Transaction shall be allocated between the Parties in accordance with applicable law and the terms of this Agreement.
+
+---
+
+## 12. GENERAL PROVISIONS
+
+### 12.1 Exclusivity
+
+Seller agrees that from the date of this Agreement until the Closing Date or the LongStopDate, whichever is earlier, it shall not, directly or indirectly, solicit, initiate or encourage any inquiries or proposals from, or negotiate or enter into any agreement with, any third party relating to the sale of the Shares or the Business.
+
+### 12.2 Confidentiality
+
+The Parties agree to keep confidential all terms of this Agreement and any information exchanged in connection with the Transaction, except as required by law or with prior written consent.
+
+### 12.3 Notices
+
+All notices, requests, demands and other communications under this Agreement shall be in writing and shall be deemed to have been duly given if delivered personally, sent by registered mail, or by email to the addresses of the Parties as set forth below or as otherwise notified in writing.
+
+### 12.4 Assignment
+
+Neither Party may assign or transfer any of its rights or obligations under this Agreement without the prior written consent of the other Party, except to an Affiliate or successor entity.
+
+### 12.5 Entire Agreement
+
+This Agreement, including all schedules and annexes, constitutes the entire agreement between the Parties with respect to the subject matter hereof and supersedes all prior agreements and understandings.
+
+### 12.6 Severability
+
+If any provision of this Agreement is held to be invalid or unenforceable, the remaining provisions shall continue in full force and effect.
+
+### 12.7 Amendments
+
+No amendment or modification of this Agreement shall be valid unless in writing and signed by duly authorized representatives of both Parties.
+
+---
+
+## 13. GOVERNING LAW AND DISPUTE RESOLUTION
+
+### 13.1 Governing Law
+
+This Agreement shall be governed by and construed in accordance with the laws of England and Wales.
+
+### 13.2 Dispute Resolution
+
+Any dispute arising out of or in connection with this Agreement shall be finally resolved by arbitration administered by the London Court of International Arbitration (LCIA) under its Rules.
+
+---
+
+## LIST OF SCHEDULES
+
+- Schedule 1 – General
+
+---
+
+## SIGNATURES
+
+IN WITNESS WHEREOF, the Parties hereto have caused this Agreement to be executed by their duly authorized representatives as of the date first written above.
+
+**SELLER:**  
+Nord Globe AB  
+
+By: ___________________________  
+Name: Erik Lundqvist  
+Title: Chief Executive Officer  
+Date: 1 July 2025  
+
+---
+
+**BUYER:**  
+ATHENACAPITAL PARTNERSLLP  
+
+By: ___________________________  
+Name: Jonathan Black  
+Title: Managing Partner  
+Date: the date first written above  
+
+---
+
+**TARGET COMPANY:**  
+Zephyr Technologies AB  
+
+By: ___________________________  
+Name: [●]  
+Title: [●]  
+Date: [●]  
+
+---
+
+**[End of Agreement]**

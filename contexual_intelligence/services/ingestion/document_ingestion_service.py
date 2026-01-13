@@ -19,9 +19,9 @@ from datetime import datetime
 import uuid
 import logging
 import re
-from config.schemas import Document, DocumentType
-from services.generation.llm_service import LLMService
-from config.settings import (
+from contexual_intelligence.config.schemas import Document, DocumentType
+from contexual_intelligence.services.generation.llm_service import LLMService
+from contexual_intelligence.config.settings import (
     LLM_PROVIDER, 
     ENABLE_OCR_CORRECTION, 
     ENABLE_LLM_OCR_CORRECTION,
@@ -34,7 +34,7 @@ from config.settings import (
     OCR_LANGUAGES,
     OCR_GPU
 )
-from services.ingestion.tracing_utils import disable_tracing, disable_instrumentation
+from contexual_intelligence.services.ingestion.tracing_utils import disable_tracing, disable_instrumentation
 
 # Try importing PyMuPDF (fitz) - fastest PDF library
 try:
@@ -70,7 +70,7 @@ except ImportError:
 
 # OCR Preprocessing
 try:
-    from services.ingestion.ocr_preprocessor import OCRPreprocessor
+    from contexual_intelligence.services.ingestion.ocr_preprocessor import OCRPreprocessor
     HAS_OCR_PREPROCESSOR = True
 except ImportError:
     HAS_OCR_PREPROCESSOR = False
@@ -1388,14 +1388,9 @@ Based on the filename and content, classify this document. Respond with ONLY the
             r'\bSell\'?er\'?s\s+Guar\'?antor\b': "Seller's Guarantor",
             r'\bBuy\'?er\'?s\s+Guar\'?antor\b': "Buyer's Guarantor",
             
-            # Company/Entity name variations (Zephyr example)
-            r'\bZe\s+Siiwcphyr\s+N\s+Uo\b': 'Zephyr Entity',  # "Ze Siiwcphyr N Uo" -> "Zephyr Entity"
-            r'\bZeaphyrnd\s+dc\s+Holo\s+Scr\s+Ne\s+Uo\s+Zewphy\b': 'Zephyr Entity',  # "Zeaphyrnd dc Holo Scr Ne Uo Zewphy" -> "Zephyr Entity"
-            r'\bZephyrnd\s+dc\s+Holo\s+Scr\s+Ne\s+Uo\s+Zewphy\b': 'Zephyr Entity',  # "Zephyrnd dc Holo Scr Ne Uo Zewphy" -> "Zephyr Entity"
-            r'\bZeph\'?yr\b': 'Zephyr',
-            r'\bZe\s+Siiwcphyr\b': 'Zephyr Entity',  # Additional variation
-            r'\bZeaphyrnd\b': 'Zephyr Entity',  # "Zeaphyrnd" -> "Zephyr Entity"
-            r'\bZephyrnd\b': 'Zephyr Entity',  # "Zephyrnd" -> "Zephyr Entity"
+            # Company/Entity name variations - dynamically handled by OCR correction
+            # Note: Entity-specific OCR patterns should be added dynamically based on document content
+            # rather than hardcoded for specific companies
         }
         
         # Economic terms OCR errors - ENHANCED with comprehensive patterns

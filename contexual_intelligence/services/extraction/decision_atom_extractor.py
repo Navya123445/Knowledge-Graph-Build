@@ -51,11 +51,11 @@ class DecisionAtomExtractor:
     - Document-agnostic extraction
     - Smart confidence scoring
     """
-
+    
     def __init__(self, llm_service: Optional[LLMService] = None):
         self.llm_service = llm_service or LLMService()
         self._entity_cache = {}  # Cache extracted entities per document
-
+    
     def extract_parties_and_entities(
         self,
         document_content: str,
@@ -66,7 +66,7 @@ class DecisionAtomExtractor:
         """
         ENHANCED: Extract ALL parties and entities from document using LLM.
         No hardcoded patterns - fully dynamic.
-
+        
         Returns:
             Dictionary with:
             - parties: List of party entities (Seller, Buyer, etc.)
@@ -318,7 +318,7 @@ CRITICAL:
             validated.append(entity)
 
         return validated
-
+    
     def extract_from_document(
         self,
         document_content: str,
@@ -328,20 +328,22 @@ CRITICAL:
         document_type: Optional[str] = None,
         document_title: Optional[str] = None,
         parallel: Optional[bool] = None,
-        max_workers: Optional[int] = None
+        max_workers: Optional[int] = None,
+        extraction_schema: Optional[Any] = None
     ) -> List[DecisionAtom]:
         """
-        ENHANCED: Two-phase extraction with entity-aware processing.
+        ENHANCED: Two-phase extraction with entity-aware processing and schema-guided extraction.
 
         Phase 0: Extract entities/parties first (LLM-driven, no hardcoding)
         Phase 1: Extract all decision atoms from clauses
         Phase 2: Filter and enrich with entity information
+        Phase 3: Schema-guided extraction for missing required terms (if schema provided)
         """
         if parallel is None:
             parallel = PARALLEL_EXTRACTION
         if max_workers is None:
             max_workers = EXTRACTION_MAX_WORKERS
-
+        
         logger.info(f"Starting ENHANCED extraction from document: {document_id}")
 
         # PHASE 0: Extract entities first
@@ -353,7 +355,7 @@ CRITICAL:
         # PHASE 1: Extract decision atoms from clauses
         logger.info(f"PHASE 1: Extracting decision atoms from {len(clauses)} clauses")
         all_atoms = []
-
+        
         # Extract from clauses (parallel or sequential)
         if parallel and len(clauses) > 1:
             logger.info(f"Processing {len(clauses)} clauses in parallel (max_workers={max_workers})")
@@ -364,7 +366,7 @@ CRITICAL:
                         clause, document_id, matter_id, document_type, document_title
                     ): clause for clause in clauses
                 }
-
+                
                 for future in as_completed(futures):
                     try:
                         atoms = future.result()
@@ -394,6 +396,18 @@ CRITICAL:
         all_enriched = enriched_atoms + entity_atoms
         final_atoms = self._deduplicate_atoms(all_enriched)
 
+        # PHASE 3: Schema-guided extraction for missing required terms
+        if extraction_schema and document_type and document_type.upper() in ["LOI", "LETTER OF INTENT"]:
+            logger.info("PHASE 3: Schema-guided extraction for missing required terms")
+            schema_atoms = self._extract_missing_schema_terms(
+                document_content, clauses, extraction_schema, final_atoms,
+                document_id, matter_id, document_type
+            )
+            if schema_atoms:
+                logger.info(f"Extracted {len(schema_atoms)} additional atoms from schema-guided extraction")
+                final_atoms.extend(schema_atoms)
+                final_atoms = self._deduplicate_atoms(final_atoms)
+
         # Filter out null values
         final_atoms = [atom for atom in final_atoms if atom.value is not None]
 
@@ -401,6 +415,133 @@ CRITICAL:
                    f"({len(entity_atoms)} from entities)")
 
         return final_atoms
+    
+    def _extract_missing_schema_terms(
+        self,
+        document_content: str,
+        clauses: List[Clause],
+        extraction_schema: Any,
+        existing_atoms: List[DecisionAtom],
+        document_id: str,
+        matter_id: Optional[str],
+        document_type: Optional[str]
+    ) -> List[DecisionAtom]:
+        """
+        Extract missing required terms from schema using LLM-guided extraction.
+        
+        Uses the extraction schema to identify required entity types that weren't
+        extracted, then uses LLM to search for them in the document.
+        """
+        from services.learning.schema_service import ExtractionSchema
+        
+        if not isinstance(extraction_schema, ExtractionSchema):
+            return []
+        
+        # Find required entities that are missing
+        existing_atom_names = {atom.name.lower() for atom in existing_atoms}
+        missing_required = [
+            et for et in extraction_schema.entity_types
+            if et.required and et.name.lower() not in existing_atom_names
+        ]
+        
+        if not missing_required:
+            return []
+        
+        logger.info(f"Found {len(missing_required)} missing required entities from schema")
+        
+        # Use LLM to search for missing terms in document
+        missing_terms = [et.name for et in missing_required[:10]]  # Limit to 10 for prompt size
+        
+        prompt = f"""Search the following LOI document for specific indemnification and deal terms.
+
+DOCUMENT CONTENT:
+{document_content[:3000]}
+
+MISSING TERMS TO FIND:
+{', '.join(missing_terms)}
+
+For each missing term, search the document and extract:
+- The exact value if mentioned (numbers, percentages, amounts, time periods)
+- The context where it's mentioned
+- Any variations or synonyms used
+
+Focus on these term types:
+- cap_percent, cap_amount: Look for "cap", "maximum liability", "limited to X%", "shall not exceed"
+- basket_amount, basket_type: Look for "basket", "deductible", "threshold", "first dollar", "tipping"
+- survival_general_months, survival_fundamental_months: Look for "survival period", "survive for X months", "warranties survive"
+- escrow_percent, escrow_amount, escrow_duration: Look for "escrow", "holdback", "hold back", "escrow amount"
+- de_minimis: Look for "de minimis", "minimum threshold"
+
+Return JSON:
+{{"found_terms": [
+  {{"name": "term_name", "value": extracted_value, "value_type": "float|int|string", "context": "where found", "confidence": 0.8}}
+]}}
+
+If a term is NOT found, do NOT include it. Only return terms that are actually mentioned in the document.
+Return ONLY valid JSON."""
+
+        try:
+            response = self.llm_service.generate_text(
+                prompt=prompt,
+                max_tokens=1500
+            )
+            
+            # Parse response
+            import json
+            json_str = response.strip()
+            json_str = re.sub(r'```json\s*', '', json_str)
+            json_str = re.sub(r'```\s*$', '', json_str)
+            
+            start = json_str.find('{')
+            end = json_str.rfind('}') + 1
+            if start >= 0 and end > start:
+                json_str = json_str[start:end]
+            
+            data = json.loads(json_str)
+            
+            schema_atoms = []
+            for term_data in data.get("found_terms", []):
+                try:
+                    atom_name = term_data.get("name", "").strip()
+                    value = term_data.get("value")
+                    value_type = term_data.get("value_type", "string")
+                    confidence = float(term_data.get("confidence", 0.7))
+                    
+                    # Normalize value
+                    normalized_value = self._normalize_value(
+                        value, value_type, atom_name, term_data.get("context", "")
+                    )
+                    
+                    if normalized_value is None:
+                        continue
+                    
+                    atom = DecisionAtom(
+                        atom_id=f"atom_{uuid.uuid4().hex[:12]}",
+                        name=atom_name,
+                        value=normalized_value,
+                        value_type=value_type,
+                        source_type=document_type or "Document",
+                        source_ref=document_id,
+                        confidence_score=confidence,
+                        matter_id=matter_id,
+                        clause_id=None,
+                        tenant_id="default",
+                        metadata={
+                            "extracted_via": "schema_guided_extraction",
+                            "context": term_data.get("context", "")[:500],
+                            "schema_required": True
+                        }
+                    )
+                    schema_atoms.append(atom)
+                except Exception as e:
+                    logger.warning(f"Error creating schema-guided atom: {e}")
+                    continue
+            
+            return schema_atoms
+            
+        except Exception as e:
+            logger.warning(f"Schema-guided extraction failed: {e}")
+            return []
 
     def _enrich_atoms_with_entities(
         self,
@@ -475,11 +616,26 @@ CRITICAL:
             )
             atoms.append(atom)
 
-        # Convert companies
+        # Convert companies with deduplication
         companies_list = entities.get("companies", [])
         logger.info(f"[DEBUG] Converting {len(companies_list)} companies to Decision Atoms")
         for i, c in enumerate(companies_list):
             logger.info(f"[DEBUG] Company {i+1}: name='{c.get('name')}', type='{c.get('company_type')}', confidence={c.get('confidence', 0)}")
+        
+        # Deduplicate: Group by normalized name, keep highest confidence
+        company_map = {}
+        for company in companies_list:
+            normalized_name = self._normalize_company_name(company.get("name", ""))
+            if not normalized_name:
+                continue
+            
+            existing = company_map.get(normalized_name)
+            if not existing or company.get("confidence", 0) > existing.get("confidence", 0):
+                company_map[normalized_name] = company
+        
+        # Use deduplicated companies
+        companies_list = list(company_map.values())
+        logger.info(f"[DEBUG] After deduplication: {len(companies_list)} unique companies")
         
         # Target companies include: target, holdco, newco, acquired companies
         target_companies = [
@@ -487,6 +643,12 @@ CRITICAL:
             if c.get("company_type") in ["target", "holdco", "newco", "acquired_company"] 
             or "holdco" in c.get("name", "").lower() 
             or "newco" in c.get("name", "").lower()
+        ]
+        
+        # ADD: Filter out invalid company names
+        target_companies = [
+            c for c in target_companies
+            if self._is_valid_company_name(c.get("name", ""))
         ]
         
         logger.info(f"[DEBUG] Found {len(target_companies)} target companies after filtering")
@@ -561,6 +723,42 @@ CRITICAL:
 
         return atoms
 
+    def _normalize_company_name(self, name: str) -> str:
+        """Normalize company name for deduplication."""
+        if not name:
+            return ""
+        
+        # Remove extra whitespace
+        normalized = " ".join(name.split())
+        
+        # Remove trailing punctuation
+        normalized = normalized.rstrip(".,;:")
+        
+        # Case-insensitive comparison
+        return normalized.strip()
+
+    def _is_valid_company_name(self, name: str) -> bool:
+        """Validate company name before creating Decision Atom."""
+        if not name or len(name.strip()) < 3:
+            return False
+        
+        name_lower = name.lower().strip()
+        
+        # Reject common words
+        invalid = {"transferred", "stock", "shares", "company", "business", "target"}
+        if name_lower in invalid:
+            return False
+        
+        # Reject all-caps single words (unless it's a known acronym)
+        if len(name.split()) == 1 and name.isupper() and len(name) <= 5:
+            return False
+        
+        # Reject sentence-like patterns
+        if name.endswith('.') or len(name.split()) > 10:
+            return False
+        
+        return True
+
     def _deduplicate_atoms(self, atoms: List[DecisionAtom]) -> List[DecisionAtom]:
         """Deduplicate atoms, keeping highest confidence."""
 
@@ -630,6 +828,32 @@ Return ONLY valid JSON with no explanatory text."""
         """Build fully dynamic extraction prompt without hardcoding."""
 
         clause_content = clause.content[:2000]
+        
+        # Add specific guidance for LOI documents to extract indemnification terms
+        indemnity_guidance = ""
+        if document_type and document_type.upper() in ["LOI", "LETTER OF INTENT"]:
+            indemnity_guidance = """
+CRITICAL - INDEMNIFICATION TERMS (for LOI documents):
+Extract these specific terms if mentioned (even implicitly):
+- **cap_percent**: Indemnification cap as percentage (e.g., "10%", "10 percent", "ten percent")
+- **cap_amount**: Indemnification cap as absolute amount (e.g., "EUR 10,000,000")
+- **basket_amount**: Basket/deductible threshold amount (e.g., "EUR 500,000", "€500,000")
+- **basket_type**: Basket type - "first_dollar", "deductible", or "tipping"
+- **survival_general_months**: General warranty survival period in months (e.g., "18 months", "24 months")
+- **survival_fundamental_months**: Fundamental warranty survival in months (e.g., "36 months", "indefinite" = -1)
+- **escrow_percent**: Escrow holdback percentage (e.g., "10%", "15 percent")
+- **escrow_amount**: Escrow holdback absolute amount
+- **escrow_duration**: Escrow duration in months
+- **de_minimis**: De minimis threshold amount
+
+Look for phrases like:
+- "cap on liability", "maximum liability", "limited to X%", "shall not exceed X%"
+- "basket", "deductible", "threshold", "first dollar", "tipping basket"
+- "survival period", "survive for X months", "warranties survive"
+- "escrow", "holdback", "hold back", "escrow amount", "escrow percentage"
+- "de minimis", "minimum threshold"
+
+If terms are referenced as "customary" or "standard", note that but still extract any specific values mentioned."""
 
         prompt = f"""Extract ALL structured data from this clause. Be comprehensive and adaptive.
 
@@ -645,12 +869,20 @@ EXTRACT ALL:
 - Jurisdictions and locations
 - Names and identifiers
 - Boolean conditions (yes/no)
-- Any other structured data with clear values
+- Any other structured data with clear values{indemnity_guidance}
 
 DYNAMIC NAMING:
 - Use descriptive names based on the actual content
-- Examples: "purchase_price", "closing_date", "cap_percent", "survival_months"
+- Examples: "purchase_price", "closing_date", "cap_percent", "survival_general_months", "basket_amount", "escrow_percent"
+- For indemnification terms, use exact names: "cap_percent", "basket_amount", "basket_type", "survival_general_months", "survival_fundamental_months", "escrow_percent", "escrow_duration", "de_minimis"
 - For unfamiliar terms, create logical names from the context
+
+VALUE EXTRACTION:
+- Extract actual numeric values, not placeholders
+- For percentages: extract the number (e.g., "10%" → 10.0, not "10%")
+- For amounts: extract the number with currency if available (e.g., "EUR 500,000" → 500000.0)
+- For time periods: extract months as integer (e.g., "18 months" → 18)
+- For "indefinite" survival, use -1
 
 JSON FORMAT:
 {{"decision_atoms": [{{"name": "descriptive_name", "value": actual_value, "value_type": "float|int|string|boolean", "confidence": 0.90, "context": "relevant context"}}]}}
@@ -711,10 +943,10 @@ Return ONLY the JSON object."""
                         value, value_type, atom_name,
                         atom_data.get("context", "")
                     )
-
+                    
                     if normalized_value is None:
                         continue
-
+                    
                     decision_atom = DecisionAtom(
                         atom_id=f"atom_{uuid.uuid4().hex[:12]}",
                         name=atom_name.strip(),
@@ -731,17 +963,17 @@ Return ONLY the JSON object."""
                             "extracted_from": clause.clause_type if hasattr(clause, 'clause_type') else "unknown"
                         }
                     )
-
+                    
                     decision_atoms.append(decision_atom)
-
+                    
                 except Exception as e:
                     logger.warning(f"Error creating DecisionAtom: {e}")
                     continue
-
+            
         except json.JSONDecodeError as e:
             logger.warning(f"Failed to parse LLM response: {e}")
             logger.debug(f"Response: {response[:500]}")
-
+        
         return decision_atoms
 
     def _normalize_value(
@@ -751,7 +983,7 @@ Return ONLY the JSON object."""
         atom_name: str = "", 
         context: str = ""
     ) -> Any:
-        """Normalize value based on type."""
+        """Normalize value based on type with special handling for indemnification terms."""
 
         if value is None:
             return None
@@ -759,19 +991,44 @@ Return ONLY the JSON object."""
         try:
             if value_type == "float":
                 if isinstance(value, str):
-                    number = re.search(r'[\d.]+', str(value))
-                    return float(number.group()) if number else None
+                    # Remove commas, currency symbols, and percentage signs
+                    cleaned = re.sub(r'[,\s€$£¥]', '', str(value))
+                    # Extract number (handles percentages like "10%" -> 10.0)
+                    number = re.search(r'[\d.]+', cleaned)
+                    if number:
+                        return float(number.group())
+                    return None
                 return float(value)
             elif value_type == "int":
                 if isinstance(value, str):
+                    # For survival periods, handle "indefinite" as -1
+                    if "indefinite" in value.lower() and "survival" in atom_name.lower():
+                        return -1
+                    # Extract number
                     number = re.search(r'\d+', str(value))
-                    return int(number.group()) if number else None
+                    if number:
+                        num = int(number.group())
+                        # Normalize years to months for survival periods
+                        if "survival" in atom_name.lower() or "escrow_duration" in atom_name.lower():
+                            if "year" in value.lower() and num > 0:
+                                num = num * 12
+                        return num
+                    return None
                 return int(value)
             elif value_type == "boolean":
                 if isinstance(value, str):
                     return value.lower() in ["true", "yes", "1"]
                 return bool(value)
             else:
+                # For string values, normalize basket_type
+                if atom_name == "basket_type" and isinstance(value, str):
+                    value_lower = value.lower()
+                    if "first dollar" in value_lower or "first_dollar" in value_lower:
+                        return "first_dollar"
+                    elif "deductible" in value_lower:
+                        return "deductible"
+                    elif "tipping" in value_lower:
+                        return "tipping"
                 return str(value)
         except (ValueError, TypeError):
             return value

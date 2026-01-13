@@ -1,0 +1,331 @@
+# STOCK PURCHASE AGREEMENT
+
+This STOCK PURCHASE AGREEMENT (this "Agreement") is made and entered into as of the ___ day of ____________, 20__ (the "Signing Date"),
+
+**BY AND BETWEEN:**
+
+**AtlasAI, Inc.**, a corporation incorporated under the laws of the State of Delaware (the "Company" or "Seller"),
+
+**AND**
+
+**Lambda Seed Fund I, LP**, a limited partnership duly organized and existing under the laws of [●] (the "Investor" or "Buyer").
+
+**RECITALS**
+
+WHEREAS, the Company is engaged in the business of developing and selling products related to artificial intelligence and data analytics (the "Business");
+
+WHEREAS, the Investor desires to purchase, and the Company desires to sell, certain shares of the Company pursuant to the terms and conditions set forth herein;
+
+NOW, THEREFORE, in consideration of the mutual covenants and agreements contained herein and other good and valuable consideration, the receipt and sufficiency of which are hereby acknowledged, the parties agree as follows:
+
+---
+
+## 1. DEFINITIONS, CONSTRUCTION AND INTERPRETATION
+
+### 1.1 Definitions
+
+In this Agreement, unless the context otherwise requires, the following terms shall have the following meanings:
+
+- **"AccountingExpert"** means an expert from a reputable international accounting firm, that is not currently performing auditing or other services to any of the Parties or their Affiliates, either jointly appointed by the Parties or, failing agreement within ten (10) Business Days, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **"Amount"** means Date: ("purchase Amount").
+
+- **"ApplicableLaw"** means the law applicable to this Agreement.
+
+- **"Business"** means the development and sale of the Products.
+
+- **"BusinessDay"** means a day other than a Saturday, Sunday or public holiday.
+
+- **"CarveOutCommittee"** means the joint committee established by the Parties to oversee and coordinate the Carve-Out, consisting of equal representatives appointed by Seller and Buyer.
+
+- **"CarveOutExpert"** means an expert in carve-out matters from a reputable international firm, jointly appointed by the Parties or, failing agreement, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **"CarveOutStepPlan"** means the detailed plan set forth in Schedule 8.1.1 identifying the actions required to effectuate the Carve-Out.
+
+- **"DisclosedInformation"** means the material made available in Schedule 1.1DI.
+
+- **"EffectiveTime"** means 12:01 am Closing Date.
+
+- **"Encumbrance"** means any encumbrance including mortgage, charge, pledge, lien.
+
+- **"FairlyDisclosed"** means having disclosed in writing in such a manner and with sufficient detail and in such context so that, on a review of the relevant documentation by the recipient together with its professional third party advisors, such recipient would be in a position to make a reasonable assessment of the nature, scope and consequences of the matter disclosed.
+
+- **"Knowledge"** means to the Seller's Knowledge, meaning the actual knowledge of the key members of the Seller's management team after reasonable inquiry.
+
+- **"LongStopDate"** means the date falling twelve (12) months after the Signing Date, or such later date as the Parties may agree in writing.
+
+- **"Loss"** means without duplication, any and all direct losses, damages, liabilities, costs and expenses (including reasonable attorney fees and costs), settlements, judgments, charges, fines, penalties, interest and environmental remediation costs, and any reasonably foreseeable consequential losses.
+
+- **"OrdinaryCourseOfBusiness"** means the ordinary course of business consistent with past practice.
+
+- **"SigningDate"** means the date of execution of this Agreement.
+
+- **"Type"** means SAFE (Simple Agreement for Future Equity).
+
+- **"Use of Proceeds"** means working capital and product development.
+
+### 1.2 Construction and Interpretation
+
+(a) The headings in this Agreement are for convenience only and shall not affect its interpretation.
+
+(b) Words importing the singular include the plural and vice versa.
+
+(c) References to any statute or statutory provision shall include any modification, re-enactment or replacement thereof.
+
+(d) References to "including" or "includes" shall be deemed to be followed by "without limitation".
+
+---
+
+## 2. PURCHASE AND SALE
+
+### 2.1 Sale and Purchase of Shares
+
+Subject to the terms and conditions of this Agreement, the Company agrees to sell to the Investor, and the Investor agrees to purchase from the Company, shares of the Company (the "Shares") representing the equity interests as set forth in the applicable purchase schedules.
+
+### 2.2 Transaction Structure
+
+The transaction contemplated by this Agreement consists solely of the purchase and sale of Shares of AtlasAI, Inc. There are no Mexico Assets or other asset transfers contemplated under this Agreement.
+
+### 2.3 Closing
+
+The closing of the purchase and sale of the Shares (the "Closing") shall take place at such time and place as the parties may agree, but no later than the LongStopDate, unless otherwise agreed in writing.
+
+### 2.4 Deliverables at Closing
+
+At the Closing, the Company shall deliver to the Investor:
+
+(a) Share certificates evidencing the Shares, duly endorsed or accompanied by stock powers duly executed in blank;
+
+(b) Resignations or releases of directors or officers as agreed;
+
+(c) Such other documents and instruments as may be reasonably required to effectuate the transfer of the Shares.
+
+---
+
+## 3. PURCHASE PRICE
+
+### 3.1 Purchase Price
+
+The purchase price for the Shares shall be determined in accordance with the terms of the SAFE instrument issued by AtlasAI, Inc. to Lambda Seed Fund I, LP, reflecting a principal amount of USD 6.5 million with a conversion cap amount of USD 7,000,000.00 and a conversion discount of 1.0%.
+
+### 3.2 Payment Terms
+
+Payment of the purchase price shall be made by wire transfer of immediately available funds to the account designated by the Company on or prior to the Closing.
+
+### 3.3 Interest
+
+Interest shall accrue on the principal amount at a simple interest rate of 4.3% per annum, accruing until conversion or repayment as set forth in the SAFE instrument.
+
+---
+
+## 4. CONDITIONS PRECEDENT
+
+The obligations of the parties to consummate the transactions contemplated by this Agreement are subject to the satisfaction or waiver of the following conditions precedent:
+
+### 4.1 Repayment and Conversion Conditions
+
+(a) Interest shall accrue at a simple rate of 4.3% per annum until conversion or repayment.
+
+(b) Repayment of the principal and accrued interest shall occur only upon default by the Company.
+
+(c) If the SAFE has not converted by the maturity date (24 months from the date of the note), repayment or conversion shall occur at the Investor's option.
+
+### 4.2 Binding Provisions
+
+Notwithstanding the overall non-binding nature of the underlying LOI, the provisions regarding exclusivity, confidentiality, and governing law shall be binding.
+
+---
+
+## 5. CLOSING
+
+### 5.1 Closing Deliveries
+
+At the Closing, the parties shall deliver all documents, certificates, and instruments necessary to effectuate the purchase and sale of the Shares, including but not limited to:
+
+(a) The SAFE instrument duly executed by the Company and the Investor;
+
+(b) Resolutions of the Company’s board approving the issuance of Shares;
+
+(c) Any other documents reasonably requested by either party.
+
+### 5.2 Closing Date
+
+The Closing shall occur on a date mutually agreed by the parties, but no later than the LongStopDate.
+
+---
+
+## 6. REPRESENTATIONS AND WARRANTIES
+
+### 6.1 Representations and Warranties of the Company
+
+The Company represents and warrants to the Investor as of the Signing Date and as of the Closing Date that:
+
+(a) The Company is duly incorporated, validly existing, and in good standing under the laws of the State of Delaware.
+
+(b) The Company has full corporate power and authority to enter into this Agreement and to perform its obligations hereunder.
+
+(c) The execution and delivery of this Agreement and the consummation of the transactions contemplated hereby have been duly authorized by all necessary corporate action.
+
+(d) The Shares to be issued and sold hereunder will be duly authorized, validly issued, fully paid, and non-assessable.
+
+(e) To the Knowledge of the Company, there are no actions, suits, or proceedings pending or threatened against the Company that would materially adversely affect the Business or the ability to consummate the transactions.
+
+(f) The Company has complied with all applicable laws and regulations in the conduct of the Business.
+
+(g) The Company has delivered to the Investor all Disclosed Information and such information is Fairly Disclosed.
+
+### 6.2 Representations and Warranties of the Investor
+
+The Investor represents and warrants to the Company that:
+
+(a) The Investor has full power and authority to enter into this Agreement and to perform its obligations hereunder.
+
+(b) The execution and delivery of this Agreement and the consummation of the transactions contemplated hereby have been duly authorized by all necessary action.
+
+(c) The Investor is acquiring the Shares for investment purposes only and not with a view to distribution or resale.
+
+---
+
+## 7. COVENANTS
+
+### 7.1 Pre-Closing Covenants
+
+(a) The Company shall conduct its Business in the OrdinaryCourseOfBusiness consistent with past practice until the Closing.
+
+(b) The Company shall provide the Investor and its representatives reasonable access to its books, records, and personnel for due diligence purposes.
+
+### 7.2 Post-Closing Covenants
+
+(a) The Investor shall have a pro-rata right to participate in the next equity financing round of the Company.
+
+(b) The parties agree to keep confidential all non-public information received in connection with the transactions contemplated by this Agreement.
+
+(c) Neither party shall make any public announcement regarding the transactions without the prior written consent of the other party, except as required by law.
+
+---
+
+## 8. CONDITIONS PRECEDENT TO CLOSING
+
+The obligations of the parties to consummate the transactions contemplated by this Agreement are subject to the satisfaction or waiver of the following conditions precedent:
+
+(a) All necessary corporate and regulatory approvals shall have been obtained.
+
+(b) No material adverse change shall have occurred with respect to the Business.
+
+(c) All representations and warranties of the parties shall be true and correct as of the Closing Date.
+
+(d) The parties shall have executed all necessary ancillary agreements and documents.
+
+---
+
+## 9. TAX MATTERS
+
+### 9.1 Tax Covenant
+
+The Company shall be responsible for all tax liabilities arising prior to the Closing Date. The Investor shall be responsible for all tax liabilities arising after the Closing Date.
+
+### 9.2 Tax Returns and Cooperation
+
+The parties agree to cooperate in the preparation and filing of all tax returns and to provide each other with reasonable access to tax records and information.
+
+### 9.3 Tax Indemnification
+
+The Company shall indemnify and hold harmless the Investor from any tax liabilities arising from events or transactions occurring prior to the Closing.
+
+---
+
+## 10. INDEMNIFICATION
+
+### 10.1 Indemnification by the Company
+
+The Company shall indemnify, defend, and hold harmless the Investor and its affiliates, officers, directors, employees, agents, and representatives from and against any and all Losses arising out of or resulting from:
+
+(a) Any breach of any representation, warranty, covenant, or agreement made by the Company in this Agreement;
+
+(b) Any pre-Closing tax liabilities;
+
+(c) Any other liabilities or obligations expressly assumed by the Company under this Agreement.
+
+### 10.2 Cap on Indemnification
+
+The aggregate liability of the Company under this Section 10 shall not exceed USD 7,000,000.00 (seven million United States dollars), which represents the price implied by the $7 million valuation cap.
+
+### 10.3 Basket
+
+No indemnification claims shall be payable by the Company unless and until the aggregate amount of all Losses exceeds the basket amount of USD 0 (i.e., a first dollar basket applies).
+
+### 10.4 Survival Periods
+
+(a) All representations and warranties shall survive for a period of 24 months following the Closing Date.
+
+(b) Fundamental representations and warranties shall survive indefinitely.
+
+### 10.5 Notice and Procedures
+
+The Investor shall promptly notify the Company in writing of any claim for indemnification. The Company shall have the right to assume the defense of any such claim with counsel reasonably satisfactory to the Investor.
+
+---
+
+## 11. GENERAL PROVISIONS
+
+### 11.1 Exclusivity
+
+The Company agrees that for a period of exclusivity as set forth in the LOI, it shall not solicit, negotiate, or enter into any agreement with any other party relating to the sale of the Shares or the Business.
+
+### 11.2 Confidentiality
+
+The parties agree that all terms of the LOI and information exchanged in connection with the transactions shall remain confidential and shall not be disclosed to any third party except as required by law or with prior written consent.
+
+### 11.3 Notices
+
+All notices under this Agreement shall be in writing and shall be deemed given when delivered personally, sent by confirmed facsimile, or sent by registered or certified mail, postage prepaid, to the addresses set forth below or such other address as a party may designate by notice.
+
+### 11.4 Assignment
+
+Neither party may assign its rights or obligations under this Agreement without the prior written consent of the other party, except to an affiliate or successor entity.
+
+### 11.5 Entire Agreement
+
+This Agreement, together with the exhibits and schedules hereto, constitutes the entire agreement between the parties with respect to the subject matter hereof and supersedes all prior agreements and understandings.
+
+### 11.6 Severability
+
+If any provision of this Agreement is held to be invalid or unenforceable, the remaining provisions shall continue in full force and effect.
+
+### 11.7 Amendments
+
+This Agreement may be amended only by a written instrument signed by both parties.
+
+---
+
+## 12. GOVERNING LAW AND DISPUTE RESOLUTION
+
+### 12.1 Governing Law
+
+This Agreement shall be governed by and construed in accordance with the laws of the State of Delaware, without regard to its conflict of laws principles.
+
+### 12.2 Dispute Resolution
+
+Any dispute arising out of or in connection with this Agreement shall be resolved by arbitration in accordance with the rules agreed upon by the parties or, if no agreement is reached, under the rules of the Stockholm Chamber of Commerce Arbitration Institute.
+
+---
+
+## SIGNATURES
+
+IN WITNESS WHEREOF, the parties hereto have caused this Stock Purchase Agreement to be executed by their duly authorized representatives as of the date first written above.
+
+---
+
+**AtlasAI, Inc.**  
+By: ___________________________  
+Name:  
+Title:  
+
+---
+
+**Lambda Seed Fund I, LP**  
+By: ___________________________  
+Name:  
+Title:  
+
+---

@@ -2,7 +2,7 @@
 RAG Clause Agent for RAG-Style Clause Drafting
 
 A clean, minimal implementation that:
-- Loads decision atoms + precedent clauses from Neo4j via ClauseRepository
+- Loads decision atoms + precedent clauses from Neo4j via OntologyService
 - Builds a RAG-style prompt for one clause type (e.g., indemnity cap, reps & warranties)
 
 This is a refactored implementation designed to be minimal and focused
@@ -12,11 +12,11 @@ Integration with DraftGenerator:
     This component is designed to be used by DraftGenerator or LLMService:
     
     Example usage in DraftGenerator:
-        from services.clause_repository import ClauseRepository
+        from services.ontology.ontology_service import OntologyService
         from services.drafting.clause_agent import ClauseAgent
         
-        clause_repo = ClauseRepository(neo4j_client)
-        agent = ClauseAgent(clause_repo)
+        ontology_service = OntologyService(neo4j_client)
+        agent = ClauseAgent(ontology_service)
         prompt, metadata = agent.process_clause(matter_id, "indemnity_cap")
         
         # Then use prompt with LLMService
@@ -24,7 +24,7 @@ Integration with DraftGenerator:
 """
 
 from typing import Dict, Any, List, Tuple, Optional
-from services.clause_repository import ClauseRepository
+from services.ontology.ontology_service import OntologyService
 from services.ontology.neo4j_client import Neo4jClient
 from services.generation.llm_service import LLMService
 import logging
@@ -49,27 +49,27 @@ class ClauseAgent:
     
     def __init__(
         self,
-        clause_repository: Optional[ClauseRepository] = None,
+        ontology_service: Optional[OntologyService] = None,
         neo4j_client: Optional[Neo4jClient] = None,
         llm_service: Optional[LLMService] = None
     ):
         """
-        Initialize the ClauseAgent with a ClauseRepository.
+        Initialize the ClauseAgent with an OntologyService.
         
         Args:
-            clause_repository: Optional ClauseRepository instance for accessing Neo4j.
+            ontology_service: Optional OntologyService instance for accessing Neo4j.
                              If not provided, will create one from neo4j_client.
-            neo4j_client: Optional Neo4jClient instance. Required if clause_repository not provided.
+            neo4j_client: Optional Neo4jClient instance. Required if ontology_service not provided.
             llm_service: Optional LLMService instance for clause generation.
                          If not provided, will create one.
         """
-        if clause_repository is None:
+        if ontology_service is None:
             if neo4j_client is None:
                 from services.ontology.neo4j_client import Neo4jClient
                 neo4j_client = Neo4jClient()
-            clause_repository = ClauseRepository(neo4j_client)
+            ontology_service = OntologyService(neo4j_client)
         
-        self.repository = clause_repository
+        self.ontology_service = ontology_service
         self.llm_service = llm_service or LLMService()
         logger.info("ClauseAgent initialized")
     
@@ -188,10 +188,10 @@ DRAFT THE CLAUSE:"""
         logger.info(f"Processing clause: matter_id={matter_id}, clause_type={clause_type}")
         
         # Step 1: Get decision atoms from graph
-        decision_atoms = self.repository.get_decision_atoms(matter_id)
+        decision_atoms = self.ontology_service.get_decision_atoms_dict(matter_id)
         
         # Step 2: Get precedent clauses from graph (excluding current matter)
-        precedent_clauses = self.repository.get_precedent_clauses(
+        precedent_clauses = self.ontology_service.get_precedent_clauses(
             clause_type, 
             current_matter_id=matter_id,
             limit=3

@@ -29,8 +29,8 @@ class OntologyValidator:
         Initialize validator with reference ontology.
         
         Args:
-            reference_nodes_csv: Path to reference nodes CSV (Zephyr ontology)
-            reference_edges_csv: Path to reference edges CSV (Zephyr ontology)
+            reference_nodes_csv: Path to reference nodes CSV (reference ontology)
+            reference_edges_csv: Path to reference edges CSV (reference ontology)
         """
         self.reference_nodes = []
         self.reference_edges = []

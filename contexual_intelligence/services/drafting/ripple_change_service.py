@@ -15,7 +15,6 @@ from services.ontology.neo4j_client import Neo4jClient
 from services.drafting.clause_reasoner import ClauseReasoner
 from services.drafting.clause_agent import ClauseAgent
 from services.drafting.draft_generator import DraftGenerator
-from services.clause_repository import ClauseRepository
 from config.schemas import DecisionAtom
 import logging
 from datetime import datetime

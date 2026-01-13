@@ -1,0 +1,418 @@
+# STOCK PURCHASE AGREEMENT
+
+This STOCK PURCHASE AGREEMENT (this "Agreement") is entered into as of the ___ day of ____________, 20__ (the "Signing Date"),
+
+**BY AND AMONG:**
+
+**Seller:** [●]  
+**Buyer:** [●]  
+**Target Company:** transferred (the "Company")
+
+(each a "Party" and collectively the "Parties").
+
+---
+
+## RECITALS
+
+WHEREAS, Seller owns all of the issued and outstanding shares of STOCK (the "Shares") of the Company;
+
+WHEREAS, Buyer desires to purchase from Seller, and Seller desires to sell to Buyer, the Shares on the terms and subject to the conditions set forth in this Agreement;
+
+WHEREAS, the Company is engaged in its business outside of the ordinary course of business;
+
+NOW, THEREFORE, in consideration of the mutual covenants and agreements contained herein, and other good and valuable consideration, the receipt and sufficiency of which are hereby acknowledged, the Parties agree as follows:
+
+---
+
+## 1. DEFINITIONS, CONSTRUCTION AND INTERPRETATION
+
+### 1.1 Definitions
+
+In this Agreement, unless the context otherwise requires, the following terms shall have the meanings set forth below:
+
+- **"AccountingExpert"** means an expert from a reputable international accounting firm, that is not currently performing auditing or other services to any of the Parties or their Affiliates, either jointly appointed by the Parties or, failing agreement within ten (10) Business Days, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **"ApplicableLaw"** means the law applicable to this Agreement.
+
+- **"Business"** means the development and sale of the Products.
+
+- **"BusinessDay"** means a day other than a Saturday, Sunday or public holiday.
+
+- **"CarveOutCommittee"** means the joint committee established by the Parties to oversee and coordinate the Carve-Out, consisting of equal representatives appointed by Seller and Buyer.
+
+- **"CarveOutExpert"** means an expert in carve-out matters from a reputable international firm, jointly appointed by the Parties or, failing agreement, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **"CarveOutStepPlan"** means the detailed plan set forth in Schedule 8.1.1 identifying the actions required to effectuate the Carve-Out.
+
+- **"Closing Conditions"** means satisfactory completion of due diligence; negotiation and execution of definitive agreements.
+
+- **"Conversion"** means 1:1 upon the election of the holder, with mandatory automatic conversion of all.
+
+- **"Deemed Liquidation Event"** means a liquidation, winding up, merger, acquisition or sale, transfer of STOCK or other.
+
+- **"Directors"** means Voting and.
+
+- **"DisclosedInformation"** means the material made available in Schedule 1.1DI.
+
+- **"EffectiveTime"** means 12:01 am Closing Date.
+
+- **"Encumbrance"** means any encumbrance including mortgage, charge, pledge, lien.
+
+- **"FairlyDisclosed"** means having disclosed in writing in such a manner and with sufficient detail and in such context so that, on a review of the relevant documentation by the recipient together with its professional third party advisors, such recipient would be in a position to make a reasonable assessment of the nature, scope and consequences of the matter disclosed.
+
+- **"Knowledge"** means to the Seller's Knowledge, meaning the actual knowledge of the key members of the Seller's management team after reasonable inquiry.
+
+- **"Liquidation Preference"** means upon a Deemed Liquidation Event (as defined below), the holders of shares of.
+
+- **"LongStopDate"** means the date falling twelve (12) months after the Signing Date, or such later date as the Parties may agree in writing.
+
+- **"Option Pool Reserve"** means prior to the Closing, the Company shall have reserved such number of shares of.
+
+- **"OrdinaryCourseOfBusiness"** means ordinary course of business consistent with past practice.
+
+- **"Other Rights"** means the SERIES SEED PREFERRED will have customary rights associated with a venture.
+
+- **"Protective Provisions"** means the PREFERRED will vote with the Common on an as-is-converted basis, except as.
+
+- **"Security"** means SERIES SEED PREFERRED STOCK (the "SERIES SEED PREFERRED").
+
+- **"SigningDate"** means the date of execution of this Agreement.
+
+- **"The Requisite Investors must consent to"** means (i) any amendment or waiver of any provision of the Company's.
+
+- **"Vesting Acceleration Control Transfer and Termination Percent"** means 13.0%.
+
+- **"Vesting Acceleration Control Transfer Percent"** means 25.0%.
+
+- **"Vesting Upon Closing Percent"** means 18.0%.
+
+- **"Termination Following Control Transfer Months"** means 12 months.
+
+- **"Termination For Good Reason Period Months"** means 12 months.
+
+- **"Exception Repurchase Employee Consultant Termination No Greater Than Cost"** means repurchases from an employee/consultant upon termination of services at no greater than cost.
+
+- **"Repurchase Option On Unvested Shares"** means the Company shall have a repurchase option on unvested shares of each Founder at cost in the event of any termination or resignation of such Founder.
+
+- **"Consent Required For Payment Of Dividends"** means consent required for any payment of dividends on any class of STOCK.
+
+- **"Consent Required For Amendment Affecting Preferred Rights"** means the Requisite Investors must consent to any amendment or waiver adversely affecting rights of any SERIES of PREFERRED STOCK.
+
+- **"Consent Required For Creation Or Issuance Senior Or Pari Passu Security"** means consent required for any creation or issuance of any senior or pari passu security.
+
+- **"Consent Required For Deemed Liquidation Event"** means consent required for any Deemed Liquidation Event.
+
+- **"Consent Required For Exclusive License Or Disposition Outside Ordinary Course"** means consent required for any exclusive license, lease, sale, distribution or other disposition of products or IP outside ordinary course of business.
+
+- **"Consent Required For Increase Or Decrease Authorized Shares"** means consent required for any increase or decrease to the authorized number of shares of STOCK.
+
+- **"Consent Required For Increase Or Decrease Board Size"** means consent required for any increase or decrease to the authorized size of the Board.
+
+- **"Consent Required For Redemption Or Repurchase Shares"** means consent required for any redemption or repurchase of any shares class of STOCK (other than repurchases from an employee/consultant upon termination of services at no greater than cost).
+
+- **"Consent Required Tech Ventures Observer Equity Or Cash Compensation Founders"** means the consent of the Tech Ventures observer shall be required for any changes to the equity or cash compensation of the founders.
+
+- **"Consent Required Tech Ventures Observer Transaction With Director Or Officer Outside Ordinary Course"** means the consent of the Tech Ventures observer shall be required to enter into any transaction with any director or officer of the Company outside of the ordinary course of business.
+
+- **"Vote Basis Preferred With Common"** means the PREFERRED will vote with the Common on an as-is-converted basis.
+
+---
+
+## 2. PURCHASE AND SALE
+
+### 2.1 Sale and Purchase of Shares
+
+Subject to the terms and conditions of this Agreement, Seller hereby agrees to sell, assign, transfer, convey and deliver to Buyer, and Buyer agrees to purchase from Seller, all of Seller's right, title and interest in and to the Shares of STOCK of the Company (the "Shares").
+
+### 2.2 Transfer Outside Ordinary Course of Business
+
+The Company is currently operating outside of the ordinary course of business. Any exclusive license, lease, sale, distribution or other disposition of its products or intellectual property outside of the ordinary course of business shall require the prior written consent of the Requisite Investors and the Tech Ventures observer.
+
+### 2.3 Consent Requirements
+
+Buyer acknowledges and agrees that the following actions require the prior written consent of the Requisite Investors and/or the Tech Ventures observer, as applicable:
+
+- Any payment of dividends on any class of STOCK.
+
+- Any amendment or waiver of any provision of the Company's Amended and Restated Certificate of Incorporation or bylaws adversely affecting rights of any SERIES of PREFERRED STOCK.
+
+- Any creation or issuance of any senior or pari passu security.
+
+- Any Deemed Liquidation Event.
+
+- Any exclusive license, lease, sale, distribution or other disposition of products or intellectual property outside the ordinary course of business.
+
+- Any increase or decrease to the authorized number of shares of STOCK.
+
+- Any increase or decrease to the authorized size of the Board.
+
+- Any redemption or repurchase of any shares class of STOCK, except repurchases from an employee or consultant upon termination of services at no greater than cost.
+
+- Any increase in the option pool.
+
+- Any changes to the equity or cash compensation of the founders.
+
+- Any transaction with any director or officer of the Company outside of the ordinary course of business.
+
+### 2.4 Repurchase Option
+
+The Company shall have a repurchase option on unvested shares of each Founder at cost in the event of any termination or resignation of such Founder. Repurchases from an employee or consultant upon termination of services at no greater than cost are excepted from the consent requirement for redemption or repurchase of shares.
+
+---
+
+## 3. PURCHASE PRICE
+
+The Parties acknowledge that the purchase price and payment terms shall be agreed upon separately and are not specified in this Agreement. The purchase price shall be paid in accordance with the terms agreed by the Parties in writing prior to Closing.
+
+---
+
+## 4. CONDITIONS PRECEDENT
+
+The obligations of the Parties to consummate the transactions contemplated by this Agreement are subject to the satisfaction or waiver of the following conditions precedent:
+
+1. The Requisite Investors must have given their consent to any amendment or waiver adversely affecting rights of any SERIES of PREFERRED STOCK.
+
+2. The Requisite Investors must have given their consent to any creation or issuance of any senior or pari passu security.
+
+3. The Requisite Investors must have given their consent to any Deemed Liquidation Event.
+
+4. The Requisite Investors must have given their consent to any exclusive license, lease, sale, distribution or other disposition of products or intellectual property outside the ordinary course of business.
+
+5. The Requisite Investors must have given their consent to any increase or decrease to the authorized number of shares of STOCK.
+
+6. The Requisite Investors must have given their consent to any increase or decrease to the authorized size of the Board.
+
+7. The Requisite Investors must have given their consent to any redemption or repurchase of any shares class of STOCK, except repurchases from an employee or consultant upon termination of services at no greater than cost.
+
+8. The consent of the Tech Ventures observer shall be required for any changes to the equity or cash compensation of the founders.
+
+9. The consent of the Tech Ventures observer shall be required to enter into any transaction with any director or officer of the Company outside of the ordinary course of business.
+
+---
+
+## 5. CLOSING
+
+### 5.1 Closing Date and Location
+
+The closing of the transactions contemplated by this Agreement (the "Closing") shall take place at such time and place as the Parties may agree, but in any event no later than the LongStopDate, unless otherwise agreed in writing by the Parties.
+
+### 5.2 Deliveries at Closing
+
+At the Closing, Seller shall deliver to Buyer:
+
+- Certificates representing the Shares, duly endorsed or accompanied by stock powers duly executed in blank.
+
+- Resignations of directors and officers of the Company as reasonably requested by Buyer.
+
+- Such other documents, instruments, and certificates as may be reasonably required to effectuate the transactions contemplated by this Agreement.
+
+At the Closing, Buyer shall deliver to Seller:
+
+- The purchase price in accordance with the terms agreed by the Parties.
+
+- Such other documents, instruments, and certificates as may be reasonably required to effectuate the transactions contemplated by this Agreement.
+
+---
+
+## 6. REPRESENTATIONS AND WARRANTIES
+
+### 6.1 Representations and Warranties of Seller
+
+Seller represents and warrants to Buyer as of the Signing Date and as of the Closing Date that:
+
+1. **Organization and Authority.** The Company is duly organized, validly existing and in good standing under the laws of its jurisdiction of incorporation.
+
+2. **Ownership of Shares.** Seller is the sole legal and beneficial owner of the Shares, free and clear of any Encumbrances.
+
+3. **Authorization.** Seller has full power and authority to enter into this Agreement and to consummate the transactions contemplated hereby.
+
+4. **No Conflicts.** The execution and delivery of this Agreement and the consummation of the transactions contemplated hereby do not and will not violate any Applicable Law or any agreement to which Seller or the Company is a party.
+
+5. **Financial Statements.** The financial statements of the Company fairly present the financial condition of the Company as of their respective dates.
+
+6. **Compliance with Laws.** The Company is in compliance with all Applicable Laws except where failure to comply would not have a material adverse effect.
+
+7. **Litigation.** There is no litigation, claim or proceeding pending or threatened against the Company that would have a material adverse effect.
+
+8. **Intellectual Property.** The Company owns or has valid licenses to all intellectual property necessary for the conduct of its business.
+
+9. **Contracts.** All material contracts to which the Company is a party are valid and in full force and effect.
+
+10. **Taxes.** The Company has filed all tax returns required to be filed and has paid all taxes due.
+
+### 6.2 Representations and Warranties of Buyer
+
+Buyer represents and warrants to Seller as of the Signing Date and as of the Closing Date that:
+
+1. **Organization and Authority.** Buyer is duly organized, validly existing and in good standing under the laws of its jurisdiction of incorporation.
+
+2. **Authorization.** Buyer has full power and authority to enter into this Agreement and to consummate the transactions contemplated hereby.
+
+3. **No Conflicts.** The execution and delivery of this Agreement and the consummation of the transactions contemplated hereby do not and will not violate any Applicable Law or any agreement to which Buyer is a party.
+
+---
+
+## 7. COVENANTS
+
+### 7.1 Pre-Closing Covenants
+
+1. **Conduct of Business.** Between the Signing Date and the Closing Date, the Company shall conduct its business only in the ordinary course consistent with past practice and shall not undertake any action outside of the ordinary course of business without the prior written consent of the Buyer.
+
+2. **Access to Information.** Seller shall provide Buyer and its representatives reasonable access to the Company's properties, books, records, contracts, and personnel for purposes of due diligence.
+
+### 7.2 Founder Vesting and Repurchase
+
+1. The common shares held by each of the Founders shall vest as follows: 18.0% will vest upon Closing, and the remainder will vest monthly over the following 48 months.
+
+2. 25.0% of the unvested common shares shall vest if control of the Company is transferred.
+
+3. 13.0% of the unvested common shares shall vest in full if both (i) control of the Company is transferred and (ii) such Founder’s employment is terminated without cause or such Founder terminates for good reason within 12 months thereafter.
+
+4. The Company shall have a repurchase option on unvested shares of each Founder at cost in the event of any termination or resignation of such Founder.
+
+### 7.3 Post-Closing Covenants
+
+1. **Non-Compete and Non-Solicitation.** For a period of 12 months following the Closing, the Founders shall not compete with the Company or solicit its employees or customers.
+
+2. **Announcements.** No Party shall make any public announcement or press release regarding the transactions contemplated by this Agreement without the prior written consent of the other Parties, except as required by Applicable Law.
+
+3. **Confidentiality.** The Parties agree to keep confidential all non-public information received in connection with the transactions contemplated by this Agreement.
+
+---
+
+## 8. CONDITIONS PRECEDENT
+
+The obligations of the Parties to consummate the transactions contemplated by this Agreement are subject to the satisfaction or waiver of the following conditions precedent:
+
+1. The Requisite Investors must have given their consent to any amendment or waiver adversely affecting rights of any SERIES of PREFERRED STOCK.
+
+2. The Requisite Investors must have given their consent to any creation or issuance of any senior or pari passu security.
+
+3. The Requisite Investors must have given their consent to any Deemed Liquidation Event.
+
+4. The Requisite Investors must have given their consent to any exclusive license, lease, sale, distribution or other disposition of products or intellectual property outside of the ordinary course of business.
+
+5. The Requisite Investors must have given their consent to any increase or decrease to the authorized number of shares of STOCK.
+
+6. The Requisite Investors must have given their consent to any increase or decrease to the authorized size of the Board.
+
+7. The Requisite Investors must have given their consent to any redemption or repurchase of any shares class of STOCK, except repurchases from an employee or consultant upon termination of services at no greater than cost.
+
+8. The consent of the Tech Ventures observer shall be required for any changes to the equity or cash compensation of the founders.
+
+9. The consent of the Tech Ventures observer shall be required to enter into any transaction with any director or officer of the Company outside of the ordinary course of business.
+
+---
+
+## 9. TAX MATTERS
+
+### 9.1 Tax Covenant
+
+Seller shall be responsible for all taxes, assessments, and other governmental charges imposed on or relating to the Company for all periods prior to the Closing Date. Buyer shall be responsible for all taxes arising after the Closing Date.
+
+### 9.2 Tax Returns and Cooperation
+
+Seller shall prepare and file all tax returns for periods ending prior to the Closing Date, and Buyer shall prepare and file all tax returns for periods after the Closing Date. The Parties shall cooperate in good faith to provide each other with information necessary for the preparation of such returns.
+
+### 9.3 Tax Indemnification
+
+Seller shall indemnify and hold harmless Buyer from and against any tax liabilities, penalties, interest, or other costs arising from periods prior to the Closing Date.
+
+---
+
+## 10. INDEMNIFICATION
+
+### 10.1 Indemnification by Seller
+
+Seller shall indemnify, defend and hold harmless Buyer and its Affiliates from and against any and all Losses arising out of or resulting from:
+
+- Any breach of any representation, warranty, covenant or agreement of Seller contained in this Agreement.
+
+- Any liability or obligation of the Company arising prior to the Closing Date.
+
+### 10.2 Cap on Indemnification
+
+The aggregate liability of Seller under this Agreement shall not exceed an amount equal to 13.0% of the Base Purchase Price (the "Cap").
+
+### 10.3 Basket
+
+The Parties agree that any claims for indemnification shall be subject to a basket amount of EUR 500,000 (the "Basket"). The Basket shall be a deductible basket.
+
+### 10.4 Survival Periods
+
+- General representations and warranties shall survive for a period of 18 months following the Closing Date.
+
+- Fundamental representations and warranties shall survive for a period of 36 months following the Closing Date.
+
+### 10.5 Escrow
+
+An escrow amount equal to 13.0% of the Base Purchase Price shall be held for a period of 12 months following the Closing Date to secure indemnification obligations.
+
+### 10.6 Notice and Claims
+
+Buyer shall notify Seller promptly in writing of any claim for indemnification, specifying in reasonable detail the nature of the claim.
+
+---
+
+## 11. GENERAL PROVISIONS
+
+### 11.1 Confidentiality
+
+Each Party agrees to keep confidential all information received in connection with this Agreement and the transactions contemplated hereby, except as required by law or with prior written consent.
+
+### 11.2 Notices
+
+All notices under this Agreement shall be in writing and shall be deemed given when delivered personally, sent by confirmed facsimile, electronic mail, or three (3) Business Days after being sent by registered or certified mail, postage prepaid, to the addresses set forth below or such other address as a Party may designate by notice.
+
+### 11.3 Assignment
+
+Neither Party may assign its rights or delegate its obligations under this Agreement without the prior written consent of the other Party, except to an Affiliate or successor entity.
+
+### 11.4 Entire Agreement
+
+This Agreement, including all schedules and exhibits hereto, constitutes the entire agreement between the Parties with respect to the subject matter hereof and supersedes all prior agreements and understandings.
+
+### 11.5 Amendments
+
+This Agreement may be amended or modified only by a written instrument executed by all Parties.
+
+### 11.6 Severability
+
+If any provision of this Agreement is held to be invalid or unenforceable, the remaining provisions shall continue in full force and effect.
+
+---
+
+## 12. GOVERNING LAW AND DISPUTE RESOLUTION
+
+### 12.1 Governing Law
+
+This Agreement shall be governed by and construed in accordance with the laws of [●], without regard to its conflict of laws principles.
+
+### 12.2 Dispute Resolution
+
+Any dispute arising out of or in connection with this Agreement shall be finally settled by arbitration in Stockholm under the rules of the Stockholm Chamber of Commerce Arbitration Institute by one or more arbitrators appointed in accordance with such rules.
+
+---
+
+## SIGNATURES
+
+IN WITNESS WHEREOF, the Parties have executed this Agreement as of the date first written above.
+
+**SELLER:**  
+By: ___________________________  
+Name:  
+Title:  
+
+**BUYER:**  
+By: ___________________________  
+Name:  
+Title:  
+
+**TARGET COMPANY (transferred):**  
+By: ___________________________  
+Name:  
+Title:  
+
+---
+
+*End of Agreement*

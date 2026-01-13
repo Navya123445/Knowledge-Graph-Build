@@ -166,6 +166,12 @@ PARALLEL_EXTRACTION = os.getenv('PARALLEL_EXTRACTION', 'true').lower() == 'true'
 EXTRACTION_MAX_WORKERS = int(os.getenv('EXTRACTION_MAX_WORKERS', '15'))  # Number of parallel workers for extraction (increased for performance)
 ENABLE_HYBRID_ENHANCEMENT = os.getenv('ENABLE_HYBRID_ENHANCEMENT', 'false').lower() == 'true'  # Enable hybrid graph enhancement (disabled by default for speed)
 FAST_MODE = os.getenv('FAST_MODE', 'false').lower() == 'true'  # Fast mode: skip hybrid enhancement and canonical extraction (disabled by default to ensure canonical nodes)
+USE_SCHEMA_GUIDED_EXTRACTION = os.getenv('USE_SCHEMA_GUIDED_EXTRACTION', 'true').lower() == 'true'  # Enable schema-guided extraction using learned schemas from reference SPAs
+
+# Extraction Quality Thresholds
+MIN_TARGET_COMPANY_CONFIDENCE = float(os.getenv('MIN_TARGET_COMPANY_CONFIDENCE', '0.90'))  # Minimum confidence for target_company
+MIN_ENTITY_NAME_QUALITY_SCORE = float(os.getenv('MIN_ENTITY_NAME_QUALITY_SCORE', '0.3'))  # Minimum quality score for entity names
+REQUIRE_COMPANY_INDICATOR = os.getenv('REQUIRE_COMPANY_INDICATOR', 'true').lower() == 'true'  # Require "Inc", "LLC", etc. for target_company
 
 # ============================================================================
 # OCR Enhancement Configuration

@@ -84,7 +84,7 @@ class OntologyTemplateManager:
         except Exception as e:
             logger.warning(f"Could not load base template from file: {e}")
         
-        # M&A Template (based on Zephyr Ontology patterns)
+        # M&A Template (based on reference ontology patterns)
         mna_template = OntologyTemplate(
             template_id="mna_general",
             name="M&A General Template",
@@ -161,7 +161,7 @@ class OntologyTemplateManager:
         self.templates[template.template_id] = template
         logger.info(f"Added template: {template.template_id} for document types: {template.document_types}")
     
-    def get_template_for_document_type(self, document_type: str) -> Optional[OntologyTemplate]:
+    def get_template_for_document_type(self, document_type: Optional[str]) -> Optional[OntologyTemplate]:
         """
         Get template for a specific document type.
         
@@ -171,6 +171,10 @@ class OntologyTemplateManager:
         Returns:
             Matching template or None
         """
+        # Safety check: return None if document_type is None or empty
+        if not document_type:
+            return self.templates.get("general", None)
+        
         for template in self.templates.values():
             if document_type in template.document_types:
                 return template

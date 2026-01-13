@@ -54,6 +54,28 @@ project_root = script_dir / "contexual_intelligence"
 # Add contexual_intelligence to path for imports
 sys.path.insert(0, str(project_root))
 
+# Optional: Setup OpenTelemetry if available (for observability)
+try:
+    from opentelemetry_config import setup_opentelemetry
+    # Only setup OTEL if explicitly enabled via environment variable
+    if os.getenv("ENABLE_OTEL", "").lower() in ("true", "1", "yes"):
+        setup_opentelemetry(
+            service_name=os.getenv("OTEL_SERVICE_NAME", "qlaws-pipeline-test"),
+            traces_exporter=os.getenv("OTEL_TRACES_EXPORTER", "otlp"),
+            metrics_exporter=os.getenv("OTEL_METRICS_EXPORTER", "none"),
+            logs_exporter="none",
+            otlp_endpoint=os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317"),
+            otlp_protocol=os.getenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc"),
+            environment=os.getenv("OTEL_ENVIRONMENT", "development"),
+            enable_console=False
+        )
+except ImportError:
+    # OpenTelemetry not available - continue without it
+    pass
+except Exception as e:
+    # OpenTelemetry setup failed - continue without it
+    print(f"[WARN] OpenTelemetry setup failed: {e}", file=sys.stderr)
+
 # Try importing dependencies with helpful error messages
 try:
     from services.ingestion.document_ingestion_service import DocumentIngestionService
@@ -312,6 +334,7 @@ def test_document_pipeline(
     
     try:
         # Stage 1: Document Ingestion
+        logger.info("⏱️  STARTING: STAGE 1: Document Ingestion")
         with PipelineTimer("STAGE 1: Document Ingestion", logger, monitor) as timer:
             logger.info("-"*100)
             
@@ -354,9 +377,16 @@ def test_document_pipeline(
                 "content_length": len(document.content),
                 "pages": document.metadata.get("pages", 0)
             }
-            results["timings"]["ingestion"] = timer.duration or 0
+        
+        # Store timing AFTER context manager exits (when timer.duration is set)
+        results["timings"]["ingestion"] = timer.duration if timer.duration is not None else 0
         
         # Stage 2: Graph Building (Decision Atom Extraction)
+        logger.info("⏱️  STARTING: STAGE 2: Graph Building & Decision Atom Extraction")
+        graph_summary = None
+        decision_atoms = []
+        draft_result = None
+        
         with PipelineTimer("STAGE 2: Graph Building & Decision Atom Extraction", logger, monitor) as timer:
             logger.info("-"*100)
             
@@ -374,52 +404,71 @@ def test_document_pipeline(
                 graph_duration = time.time() - graph_start
                 logger.debug(f"      Graph construction completed in {graph_duration:.2f}s")
             
-            logger.info(f"✅ Graph built successfully")
-            # Use total_nodes if available (includes hybrid nodes), otherwise fallback to nodes_created
-            total_nodes = graph_summary.get('total_nodes', graph_summary.get('nodes_created', 0))
-            hybrid_nodes = graph_summary.get('hybrid_nodes_created', 0)
-            basic_nodes = graph_summary.get('nodes_created', 0)
-            logger.info(f"   - Nodes created: {total_nodes} (basic: {basic_nodes}, hybrid: {hybrid_nodes})")
-            logger.info(f"   - Edges created: {graph_summary.get('total_edges', graph_summary.get('edges_created', 0))}")
-            logger.info(f"   - Clauses: {graph_summary.get('clauses_created', 0)}")
-            logger.info(f"   - Decision Atoms: {graph_summary.get('decision_atoms_created', 0)}")
+            # Check for errors in graph_summary (e.g., Neo4j connection failures)
+            if graph_summary and graph_summary.get('error'):
+                error_msg = graph_summary.get('error_message', graph_summary.get('error', 'Unknown error'))
+                logger.error(f"❌ Graph building failed: {error_msg}")
+                logger.error("   Pipeline cannot continue without Neo4j connection.")
+                results["stages"]["graph_building"] = {
+                    "status": "failed",
+                    "error": error_msg,
+                    "nodes_created": 0,
+                    "edges_created": 0,
+                    "clauses_created": 0,
+                    "decision_atoms_created": 0
+                }
+                # Set decision_atoms to empty list for downstream processing
+                decision_atoms = []
+            elif graph_summary:
+                logger.info(f"✅ Graph built successfully")
+                # Use total_nodes if available (includes hybrid nodes), otherwise fallback to nodes_created
+                total_nodes = graph_summary.get('total_nodes', graph_summary.get('nodes_created', 0))
+                hybrid_nodes = graph_summary.get('hybrid_nodes_created', 0)
+                basic_nodes = graph_summary.get('nodes_created', 0)
+                logger.info(f"   - Nodes created: {total_nodes} (basic: {basic_nodes}, hybrid: {hybrid_nodes})")
+                logger.info(f"   - Edges created: {graph_summary.get('total_edges', graph_summary.get('edges_created', 0))}")
+                logger.info(f"   - Clauses: {graph_summary.get('clauses_created', 0)}")
+                logger.info(f"   - Decision Atoms: {graph_summary.get('decision_atoms_created', 0)}")
             
-            with timer.substep_timer("Query Decision Atoms from graph"):
-                query_start = time.time()
-                ontology_service = OntologyService()
-                decision_atoms = ontology_service.get_matter_deal_facts(
-                    matter_id=matter_id,
-                    tenant_id=tenant_id
-                )
-                query_duration = time.time() - query_start
-                logger.debug(f"      Query took {query_duration:.3f}s, found {len(decision_atoms)} atoms")
-            
-            logger.info(f"\nDecision Atoms Extracted ({len(decision_atoms)}):")
-            for atom in decision_atoms[:15]:  # Show first 15
-                logger.info(f"   - {atom.name}: {atom.value} ({atom.value_type}) [confidence: {atom.confidence_score:.2f}]")
-            if len(decision_atoms) > 15:
-                logger.info(f"   ... and {len(decision_atoms) - 15} more")
-            
-            results["stages"]["graph_building"] = {
-                "status": "success",
-                "document_id": document.id,
-                "nodes_created": graph_summary.get("nodes_created", 0),
-                "edges_created": graph_summary.get("edges_created", 0),
-                "clauses_created": graph_summary.get("clauses_created", 0),
-                "decision_atoms_created": graph_summary.get("decision_atoms_created", 0),
-                "decision_atoms": [
-                    {
-                        "name": a.name,
-                        "value": a.value,
-                        "value_type": a.value_type,
-                        "confidence": a.confidence_score
-                    }
-                    for a in decision_atoms
-                ]
-            }
-            results["timings"]["graph_building"] = timer.duration or 0
+                with timer.substep_timer("Query Decision Atoms from graph"):
+                    query_start = time.time()
+                    ontology_service = OntologyService()
+                    decision_atoms = ontology_service.get_matter_deal_facts(
+                        matter_id=matter_id,
+                        tenant_id=tenant_id
+                    )
+                    query_duration = time.time() - query_start
+                    logger.debug(f"      Query took {query_duration:.3f}s, found {len(decision_atoms)} atoms")
+                
+                logger.info(f"\nDecision Atoms Extracted ({len(decision_atoms)}):")
+                for atom in decision_atoms[:15]:  # Show first 15
+                    logger.info(f"   - {atom.name}: {atom.value} ({atom.value_type}) [confidence: {atom.confidence_score:.2f}]")
+                if len(decision_atoms) > 15:
+                    logger.info(f"   ... and {len(decision_atoms) - 15} more")
+                
+                results["stages"]["graph_building"] = {
+                    "status": "success",
+                    "document_id": document.id,
+                    "nodes_created": graph_summary.get("nodes_created", 0),
+                    "edges_created": graph_summary.get("edges_created", 0),
+                    "clauses_created": graph_summary.get("clauses_created", 0),
+                    "decision_atoms_created": graph_summary.get("decision_atoms_created", 0),
+                    "decision_atoms": [
+                        {
+                            "name": a.name,
+                            "value": a.value,
+                            "value_type": a.value_type,
+                            "confidence": a.confidence_score
+                        }
+                        for a in decision_atoms
+                    ]
+                }
+        
+        # Store timing AFTER context manager exits (when timer.duration is set)
+        results["timings"]["graph_building"] = timer.duration if timer.duration is not None else 0
         
         # Stage 3: Draft Generation (if Decision Atoms found)
+        logger.info("⏱️  STARTING: STAGE 3: Draft Generation")
         with PipelineTimer("STAGE 3: Draft Generation", logger, monitor) as timer:
             logger.info("-"*100)
             
@@ -431,7 +480,6 @@ def test_document_pipeline(
                     "status": "skipped",
                     "reason": "No Decision Atoms found"
                 }
-                results["timings"]["draft_generation"] = timer.duration or 0
             else:
                 with timer.substep_timer("Initialize DraftGenerator"):
                     draft_generator = DraftGenerator()
@@ -506,7 +554,10 @@ def test_document_pipeline(
                     "metadata": draft_result['metadata']
                 }
                 results["draft_result"] = draft_result
-                results["timings"]["draft_generation"] = timer.duration or 0
+        
+        # Store timing AFTER context manager exits (when timer.duration is set)
+        if "draft_generation" not in results["timings"]:
+            results["timings"]["draft_generation"] = timer.duration if timer.duration is not None else 0
         
         # Summary
         pipeline_end_time = time.time()
@@ -516,8 +567,18 @@ def test_document_pipeline(
         logger.info("PIPELINE TEST SUMMARY")
         logger.info("="*100)
         logger.info(f"✅ Document ingested: {document.title}")
-        logger.info(f"✅ Graph built: {graph_summary.get('decision_atoms_created', 0)} Decision Atoms extracted")
-        if len(decision_atoms) > 0:
+        
+        # Check if graph building failed
+        graph_status = results["stages"].get("graph_building", {}).get("status", "unknown")
+        if graph_status == "failed":
+            logger.error(f"❌ Graph building failed: {results['stages']['graph_building'].get('error', 'Unknown error')}")
+            logger.error("   Pipeline cannot continue without a valid graph.")
+        elif graph_summary:
+            logger.info(f"✅ Graph built: {graph_summary.get('decision_atoms_created', 0)} Decision Atoms extracted")
+        else:
+            logger.warning("⚠️  Graph building status unknown")
+        
+        if draft_result and len(decision_atoms) > 0:
             logger.info(f"✅ Draft generated: {len(draft_result['draft_text'])} characters")
         else:
             logger.info("⚠️  Draft generation skipped (no Decision Atoms)")
@@ -534,17 +595,26 @@ def test_document_pipeline(
         logger.info("\n" + "-"*100)
         logger.info("TIMING BREAKDOWN")
         logger.info("-"*100)
-        ingestion_time = results['timings'].get('ingestion') or 0
-        graph_time = results['timings'].get('graph_building') or 0
-        draft_time = results['timings'].get('draft_generation') or 0
+        ingestion_time = results['timings'].get('ingestion', 0) or 0
+        graph_time = results['timings'].get('graph_building', 0) or 0
+        draft_time = results['timings'].get('draft_generation', 0) or 0
+        csv_export_time = results['timings'].get('csv_export', 0) or 0
         
-        logger.info(f"Stage 1 - Document Ingestion:     {ingestion_time:.2f}s ({ingestion_time/total_duration*100:.1f}%)")
-        logger.info(f"Stage 2 - Graph Building:          {graph_time:.2f}s ({graph_time/total_duration*100:.1f}%)")
-        if draft_time > 0:
-            logger.info(f"Stage 3 - Draft Generation:        {draft_time:.2f}s ({draft_time/total_duration*100:.1f}%)")
-        csv_export_time = results['timings'].get('csv_export', 0)
-        if csv_export_time > 0:
-            logger.info(f"Stage 4 - CSV Export:               {csv_export_time:.2f}s ({csv_export_time/total_duration*100:.1f}%)")
+        # Calculate percentages only if total_duration > 0
+        if total_duration > 0:
+            logger.info(f"Stage 1 - Document Ingestion:     {ingestion_time:.2f}s ({ingestion_time/total_duration*100:.1f}%)")
+            logger.info(f"Stage 2 - Graph Building:          {graph_time:.2f}s ({graph_time/total_duration*100:.1f}%)")
+            if draft_time > 0:
+                logger.info(f"Stage 3 - Draft Generation:        {draft_time:.2f}s ({draft_time/total_duration*100:.1f}%)")
+            if csv_export_time > 0:
+                logger.info(f"Stage 4 - CSV Export:               {csv_export_time:.2f}s ({csv_export_time/total_duration*100:.1f}%)")
+        else:
+            logger.info(f"Stage 1 - Document Ingestion:     {ingestion_time:.2f}s")
+            logger.info(f"Stage 2 - Graph Building:          {graph_time:.2f}s")
+            if draft_time > 0:
+                logger.info(f"Stage 3 - Draft Generation:        {draft_time:.2f}s")
+            if csv_export_time > 0:
+                logger.info(f"Stage 4 - CSV Export:               {csv_export_time:.2f}s")
         logger.info("-"*100)
         logger.info(f"TOTAL PIPELINE TIME:                {total_duration:.2f}s")
         
@@ -566,7 +636,11 @@ def test_document_pipeline(
         logger.info(f"📄 Detailed log saved to: {log_file_path}")
         logger.info("="*100)
         
-        results["success"] = True
+        # Determine overall success - pipeline fails if graph building failed
+        graph_status = results["stages"].get("graph_building", {}).get("status", "unknown")
+        overall_success = graph_status != "failed"
+        
+        results["success"] = overall_success
         results["timings"]["total"] = total_duration
         results["performance"] = {
             "initial_memory_mb": monitor.initial_memory,
@@ -578,6 +652,7 @@ def test_document_pipeline(
         
         # Stage 4: Export Graph to CSV
         try:
+            logger.info("⏱️  STARTING: STAGE 4: Graph Export to CSV")
             with PipelineTimer("STAGE 4: Graph Export to CSV", logger, monitor) as export_timer:
                 logger.info("-"*100)
                 
@@ -594,14 +669,15 @@ def test_document_pipeline(
                             "status": "success",
                             "csv_file": csv_file
                         }
-                        results["timings"]["csv_export"] = export_timer.duration or 0
                     else:
                         logger.warning("⚠️  CSV export failed or Neo4j not available")
                         results["stages"]["csv_export"] = {
                             "status": "failed",
                             "reason": "Export function returned None"
                         }
-                        results["timings"]["csv_export"] = export_timer.duration or 0
+            
+            # Store timing AFTER context manager exits (when export_timer.duration is set)
+            results["timings"]["csv_export"] = export_timer.duration if export_timer.duration is not None else 0
         except Exception as e:
             logger.warning(f"⚠️  CSV export error: {e}")
             logger.debug(f"   Traceback: {traceback.format_exc()}")
@@ -609,7 +685,9 @@ def test_document_pipeline(
                 "status": "error",
                 "error": str(e)
             }
-            results["timings"]["csv_export"] = 0
+            # If exception occurred, timing might not be set, so default to 0
+            if "csv_export" not in results["timings"]:
+                results["timings"]["csv_export"] = 0
         
         return results
         
@@ -631,7 +709,7 @@ def main():
         print(f'  python {sys.argv[0]} "test_docs/LOI - Zephyr.pdf" zephyr_loi_test_001')
         sys.exit(1)
     
-    # Handle paths with spaces - PowerShell/opentelemetry-instrument may split them
+    # Handle paths with spaces - PowerShell may split them
     # Try to reconstruct the path by joining args until we find a .pdf or .docx
     document_path = None
     matter_id = None
@@ -686,7 +764,17 @@ def main():
         logger.info("\n✅ Pipeline test completed successfully!")
         sys.exit(0)
     else:
-        logger.error(f"\n❌ Pipeline test failed: {results.get('error', 'Unknown error')}")
+        error_msg = results.get('error', 'Unknown error')
+        # Also check for graph building errors
+        graph_error = results.get("stages", {}).get("graph_building", {}).get("error")
+        if graph_error:
+            error_msg = f"Graph building failed: {graph_error}"
+        logger.error(f"\n❌ Pipeline test failed: {error_msg}")
+        logger.error("\n💡 Troubleshooting tips:")
+        logger.error("   1. Check if Neo4j is running: docker ps | findstr neo4j")
+        logger.error("   2. Verify Neo4j connection: Check settings in .env file")
+        logger.error("   3. Check Neo4j logs for errors")
+        logger.error("   4. Try running: python repair_neo4j_database.py")
         sys.exit(1)
 
 

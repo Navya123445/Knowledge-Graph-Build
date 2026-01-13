@@ -19,6 +19,14 @@ import os
 import tempfile
 import sys
 from pathlib import Path
+from datetime import datetime
+
+# Add contexual_intelligence directory to path so imports work when running from parent directory
+# This allows both "python -m uvicorn contexual_intelligence.api.main:app" 
+# and "cd contexual_intelligence && python -m uvicorn api.main:app" to work
+_contexual_intelligence_dir = Path(__file__).parent.parent  # Points to contexual_intelligence/
+if str(_contexual_intelligence_dir) not in sys.path:
+    sys.path.insert(0, str(_contexual_intelligence_dir))
 
 # Import services
 from services.matter.matter_service import MatterService
@@ -30,7 +38,6 @@ from services.ingestion.document_ingestion_service import DocumentIngestionServi
 from services.drafting.draft_generator import DraftGenerator
 from services.drafting.ripple_change_service import RippleChangeService
 from services.drafting.clause_agent import ClauseAgent
-from services.clause_repository import ClauseRepository
 from services.provenance.provenance_service import ProvenanceService
 from config.schemas import DecisionAtom
 from config.ontology_schema import MatterNode, DocumentNode
@@ -82,6 +89,20 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Request logging middleware (add before tenant middleware)
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    """Log all incoming requests for debugging"""
+    print(f"📥 REQUEST: {request.method} {request.url.path}")
+    logger.info(f"REQUEST: {request.method} {request.url.path}")
+    if request.url.path.startswith("/matters") and request.method in ["POST", "GET"]:
+        print(f"   Query: {dict(request.query_params)}")
+        print(f"   Headers: X-Tenant-ID={request.headers.get('X-Tenant-ID', 'NOT SET')}")
+    response = await call_next(request)
+    print(f"📤 RESPONSE: {response.status_code} for {request.method} {request.url.path}")
+    logger.info(f"RESPONSE: {response.status_code} for {request.method} {request.url.path}")
+    return response
+
 # Tenant context middleware (from qlaws-multi-tenant_v2)
 # This extracts tenant_id from JWT or X-Tenant-ID header
 app.middleware("http")(tenant_context_middleware)
@@ -114,6 +135,15 @@ class UploadDocumentResponse(BaseModel):
     document_type: str
     matter_id: Optional[str] = None
     message: str
+    status: str = "complete"  # complete, processing
+
+
+class DocumentStatusResponse(BaseModel):
+    document_id: str
+    status: str  # uploading, ingesting, extracting, graph_building, complete, error
+    progress: float  # 0.0 to 1.0
+    message: str
+    decision_atoms_count: Optional[int] = None
 
 
 class GenerateDraftRequest(BaseModel):
@@ -201,10 +231,32 @@ async def bad_request_handler(request, exc):
 
 @app.exception_handler(500)
 async def internal_error_handler(request, exc):
+    print(f"❌ ERROR 500: {exc}")
+    print(f"❌ ERROR 500: Request was {request.method} {request.url.path}")
     logger.error(f"Internal server error: {exc}", exc_info=True)
     return JSONResponse(
         status_code=500,
         content={"error": "Internal server error", "detail": "An unexpected error occurred"}
+    )
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    print(f"❌ HTTP EXCEPTION {exc.status_code}: {exc.detail}")
+    print(f"❌ HTTP EXCEPTION: Request was {request.method} {request.url.path}")
+    logger.error(f"HTTP Exception {exc.status_code}: {exc.detail} for {request.method} {request.url.path}")
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": exc.detail}
+    )
+
+@app.exception_handler(Exception)
+async def general_exception_handler(request: Request, exc: Exception):
+    print(f"❌ GENERAL EXCEPTION: {type(exc).__name__}: {str(exc)}")
+    print(f"❌ GENERAL EXCEPTION: Request was {request.method} {request.url.path}")
+    logger.error(f"Unhandled exception: {exc}", exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={"error": "Internal server error", "detail": str(exc)}
     )
 
 
@@ -215,7 +267,36 @@ async def internal_error_handler(request, exc):
 @app.get("/health")
 async def health_check():
     """Health check endpoint"""
+    print("🔵 HEALTH CHECK CALLED")
+    logger.info("HEALTH CHECK CALLED")
     return {"status": "healthy", "service": "qlaws-api"}
+
+@app.get("/test")
+async def test_endpoint():
+    """Test endpoint to verify backend is reachable"""
+    print("🔵 TEST ENDPOINT CALLED")
+    logger.info("TEST ENDPOINT CALLED")
+    return {"message": "Backend is reachable!", "timestamp": str(datetime.now())}
+
+@app.post("/test-upload")
+async def test_upload_endpoint(file: UploadFile = File(...)):
+    """Test upload endpoint without authentication to verify file upload works"""
+    print("=" * 80)
+    print("🔵 TEST UPLOAD ENDPOINT CALLED")
+    print(f"   File: {file.filename}")
+    print(f"   Size: {file.size if hasattr(file, 'size') else 'unknown'}")
+    print(f"   Content Type: {file.content_type}")
+    logger.info(f"TEST UPLOAD CALLED - File: {file.filename}")
+    
+    content = await file.read()
+    print(f"   Read {len(content)} bytes")
+    
+    return {
+        "message": "Test upload successful!",
+        "filename": file.filename,
+        "size": len(content),
+        "content_type": file.content_type
+    }
 
 
 # ============================================================================
@@ -329,38 +410,61 @@ async def upload_document(
     3. Builds the graph (extracts clauses, Decision Atoms)
     4. Returns document information
     """
+    # Log immediately when endpoint is called
+    print("=" * 80)
+    print(f"🔵 UPLOAD ENDPOINT CALLED - {matter_id}")
+    print(f"   File: {file.filename}, Size: {file.size if hasattr(file, 'size') else 'unknown'}")
+    print(f"   Content Type: {file.content_type}")
+    logger.info("=" * 80)
+    logger.info(f"UPLOAD ENDPOINT CALLED - Matter ID: {matter_id}, File: {file.filename}")
+    
     try:
         tenant_id = str(user_context["tenant_id"])
         
+        logger.info(f"=== DOCUMENT UPLOAD STARTED ===")
+        logger.info(f"File: {file.filename}, Size: {file.size} bytes, Matter ID: {matter_id}, Tenant: {tenant_id}")
+        
         # Verify matter belongs to user's tenant
+        logger.info(f"Verifying matter {matter_id} belongs to tenant {tenant_id}")
         matter = matter_service.get_matter(matter_id, tenant_id=tenant_id)
         if not matter or matter.tenant_id != tenant_id:
+            logger.error(f"Matter {matter_id} not found or access denied")
             raise HTTPException(
                 status_code=403,
                 detail="Access denied: Matter not found or belongs to different tenant"
             )
+        logger.info(f"Matter verified: {matter.name}")
         
         # Save uploaded file temporarily
+        logger.info(f"Step 1/4: Saving uploaded file to temporary location")
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
             content = await file.read()
             tmp_file.write(content)
             tmp_file_path = tmp_file.name
+        logger.info(f"File saved to: {tmp_file_path} ({len(content)} bytes)")
         
         try:
             # Ingest document
+            logger.info(f"Step 2/4: Starting document ingestion (PDF parsing, classification)")
             logger.info(f"Ingesting document: {file.filename} for matter {matter_id}")
             document = ingestion_service.ingest_document(
                 file_path=tmp_file_path,
                 matter_id=matter_id,
                 tenant_id=tenant_id
             )
+            logger.info(f"Document ingestion complete: ID={document.id}, Type={document.metadata.get('classified_type', 'unknown')}, Title={document.title}")
             
             # Build graph from document (extracts Decision Atoms)
+            logger.info(f"Step 3/4: Building knowledge graph (extracting clauses and Decision Atoms)")
             logger.info(f"Building graph from document: {document.id}")
             graph_summary = graph_builder.build_graph_from_document(
                 document=document,
                 matter_id=matter_id
             )
+            logger.info(f"Graph building complete: {graph_summary.get('decision_atoms_created', 0)} Decision Atoms created")
+            
+            logger.info(f"Step 4/4: Document processing complete")
+            logger.info(f"=== DOCUMENT UPLOAD SUCCESS ===")
             
             return UploadDocumentResponse(
                 document_id=document.id,
@@ -373,6 +477,7 @@ async def upload_document(
         finally:
             # Clean up temporary file
             if os.path.exists(tmp_file_path):
+                logger.info(f"Cleaning up temporary file: {tmp_file_path}")
                 os.unlink(tmp_file_path)
         
     except HTTPException:
@@ -380,6 +485,54 @@ async def upload_document(
     except Exception as e:
         logger.error(f"Error uploading document: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error uploading document: {str(e)}")
+
+
+@app.get("/matters/{matter_id}/documents/{document_id}/status",
+    response_model=DocumentStatusResponse,
+    dependencies=[Depends(require_permission("document.read"))])
+async def get_document_status(
+    matter_id: str,
+    document_id: str,
+    user_context: dict = Depends(get_authenticated_user)
+):
+    """
+    Get the processing status of a document.
+    
+    Status values:
+    - uploading: File is being uploaded
+    - ingesting: Document is being parsed and classified
+    - extracting: Extracting clauses and content
+    - graph_building: Building knowledge graph and Decision Atoms
+    - complete: Processing complete
+    - error: Processing failed
+    """
+    try:
+        tenant_id = str(user_context["tenant_id"])
+        
+        # Get document
+        documents = document_service.list_documents(matter_id, tenant_id=tenant_id)
+        document = next((d for d in documents if d.id == document_id), None)
+        
+        if not document:
+            raise HTTPException(status_code=404, detail="Document not found")
+        
+        # For now, if document exists, it's complete (we'll enhance this later with actual status tracking)
+        # Check if document has Decision Atoms to determine if graph building is done
+        decision_atoms = ontology_service.get_matter_deal_facts(matter_id, tenant_id=tenant_id)
+        
+        return DocumentStatusResponse(
+            document_id=document_id,
+            status="complete",
+            progress=1.0,
+            message="Document processing complete",
+            decision_atoms_count=len(decision_atoms)
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting document status: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error getting document status: {str(e)}")
 
 
 @app.get("/matters/{matter_id}/documents",
@@ -755,10 +908,8 @@ async def generate_clause_draft(
         
         logger.info(f"Generating {request.clause_type} clause for matter: {matter_id} by user: {user_id}")
         
-        # Initialize ClauseAgent with Neo4jClient (respects tenant isolation via Neo4jClient)
-        neo4j_client = Neo4jClient()
-        clause_repository = ClauseRepository(neo4j_client)
-        clause_agent = ClauseAgent(clause_repository=clause_repository)
+        # Initialize ClauseAgent with OntologyService (respects tenant isolation via Neo4jClient)
+        clause_agent = ClauseAgent(ontology_service=ontology_service)
         
         # Step 1: Process clause (get decision atoms, precedents, build prompt)
         prompt, metadata = clause_agent.process_clause(
@@ -968,6 +1119,53 @@ async def evaluate_policies(
     except Exception as e:
         logger.error(f"Error evaluating policies: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error evaluating policies: {str(e)}")
+
+
+# ============================================================================
+# Knowledge Graph Endpoints
+# ============================================================================
+
+@app.get("/matters/{matter_id}/knowledge_graph",
+    dependencies=[Depends(require_permission("matter.read"))])
+async def get_knowledge_graph(
+    matter_id: str,
+    user_context: dict = Depends(get_authenticated_user)
+):
+    """
+    Get full knowledge graph (nodes and edges) for a matter.
+    
+    Returns graph structure suitable for visualization in the UI context map.
+    
+    Requires: matter.read permission
+    
+    Returns:
+        Dictionary with:
+        - nodes: List of graph nodes with id, type, label, attributes, etc.
+        - edges: List of graph edges with source, target, relationship, style
+        - summary: Summary statistics
+    """
+    try:
+        tenant_id = str(user_context["tenant_id"])
+        
+        # Verify matter belongs to user's tenant
+        matter = matter_service.get_matter(matter_id, tenant_id=tenant_id)
+        if not matter or matter.tenant_id != tenant_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: Matter not found or belongs to different tenant"
+            )
+        
+        logger.info(f"Getting knowledge graph for matter: {matter_id}")
+        
+        graph_data = ontology_service.get_knowledge_graph(matter_id, tenant_id=tenant_id)
+        
+        return graph_data
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting knowledge graph: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error getting knowledge graph: {str(e)}")
 
 
 if __name__ == "__main__":

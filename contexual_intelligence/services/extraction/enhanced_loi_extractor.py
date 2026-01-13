@@ -91,6 +91,10 @@ class EnhancedLOIExtractor:
         cross_refs = self._extract_cross_references(document_content)
         implicit_terms.extend(cross_refs)
         
+        # PHASE 1.3: NEW - Extract implicit legal concepts
+        implicit_concepts = self._extract_implicit_legal_concepts(document_content, clauses)
+        implicit_terms.extend(implicit_concepts)
+        
         logger.info(f"Extracted {len(implicit_terms)} implicit terms from LOI")
         return implicit_terms
     
@@ -447,6 +451,252 @@ class EnhancedLOIExtractor:
         context_start = max(0, start - context_window)
         context_end = min(len(text), end + context_window)
         return text[context_start:context_end]
+    
+    def _extract_implicit_legal_concepts(
+        self,
+        document_content: str,
+        clauses: List[Clause]
+    ) -> List[Dict[str, Any]]:
+        """
+        PHASE 1.3: Extract implicit legal concepts that are referenced but not explicitly defined.
+        
+        Examples:
+        - "OrdinaryCourseOfBusiness" - referenced via "ordinary course", "consistent with past practice"
+        - "MaterialAdverseEffect" - referenced via "material adverse effect", "materially adversely affect"
+        - "KnowledgeQualifier" - referenced via "to Seller's Knowledge", "to the best of knowledge"
+        
+        Args:
+            document_content: Full document content
+            clauses: List of extracted clauses
+            
+        Returns:
+            List of implicit concept dictionaries
+        """
+        implicit_concepts = []
+        
+        # Define detection patterns for implicit concepts
+        IMPLICIT_CONCEPT_PATTERNS = {
+            'OrdinaryCourseOfBusiness': {
+                'patterns': [
+                    r'ordinary\s+course\s+of\s+business',
+                    r'consistent\s+with\s+past\s+practice',
+                    r'normal\s+business\s+operations',
+                    r'customary\s+business\s+practices',
+                    r'in\s+the\s+ordinary\s+course'
+                ],
+                'confidence': 0.85
+            },
+            'MaterialAdverseEffect': {
+                'patterns': [
+                    r'material\s+adverse\s+effect',
+                    r'materially\s+adversely\s+affect',
+                    r'MAE',
+                    r'except\s+to\s+the\s+extent.*material',
+                    r'material\s+adverse\s+change'
+                ],
+                'confidence': 0.9
+            },
+            'KnowledgeQualifier': {
+                'patterns': [
+                    r"to\s+(?:the\s+)?(?:Seller'?s|Buyer'?s|Party'?s)\s+knowledge",
+                    r"to\s+the\s+best\s+of\s+(?:Seller'?s|Buyer'?s|Party'?s)\s+knowledge",
+                    r"(?:Seller'?s|Buyer'?s|Party'?s)\s+actual\s+knowledge",
+                    r"to\s+(?:Seller'?s|Buyer'?s|Party'?s)\s+actual\s+knowledge"
+                ],
+                'confidence': 0.85
+            },
+            'DisclosedInformation': {
+                'patterns': [
+                    r'disclosed\s+information',
+                    r'fairly\s+disclosed',
+                    r'disclosure\s+schedule',
+                    r'disclosed\s+in\s+the\s+disclosure\s+schedule',
+                    r'except\s+as\s+disclosed'
+                ],
+                'confidence': 0.8
+            }
+        }
+        
+        # Search for each implicit concept
+        for concept_name, config in IMPLICIT_CONCEPT_PATTERNS.items():
+            found = False
+            evidence_text = ""
+            context = ""
+            page_number = None
+            
+            for pattern in config['patterns']:
+                matches = list(re.finditer(pattern, document_content, re.IGNORECASE))
+                if matches:
+                    found = True
+                    # Use first match for evidence
+                    match = matches[0]
+                    evidence_text = match.group(0)
+                    context = self._get_context(document_content, match.start(), match.end(), 300)
+                    
+                    # Try to find page number from clause
+                    # Check if match text appears in any clause content
+                    for clause in clauses:
+                        clause_content = clause.content if hasattr(clause, 'content') else str(clause)
+                        if evidence_text in clause_content or evidence_text.lower() in clause_content.lower():
+                            page_number = clause.start_page if hasattr(clause, 'start_page') else None
+                            break
+                    
+                    break
+            
+            if found:
+                implicit_concepts.append({
+                    "type": "implicit_legal_concept",
+                    "name": concept_name,
+                    "reference_text": evidence_text,
+                    "context": context,
+                    "page_number": page_number,
+                    "confidence": config['confidence'],
+                    "extraction_method": "pattern_matching",
+                    "definition": self._infer_concept_definition(concept_name, context)
+                })
+                logger.debug(f"Found implicit concept: {concept_name}")
+        
+        # Also use LLM for more sophisticated detection
+        try:
+            llm_concepts = self._llm_extract_implicit_concepts(document_content, clauses)
+            implicit_concepts.extend(llm_concepts)
+        except Exception as e:
+            logger.warning(f"LLM implicit concept extraction failed: {e}")
+        
+        logger.info(f"Extracted {len(implicit_concepts)} implicit legal concepts")
+        return implicit_concepts
+    
+    def _infer_concept_definition(
+        self,
+        concept_name: str,
+        context: str
+    ) -> str:
+        """Infer a definition for an implicit concept based on context."""
+        definitions = {
+            'OrdinaryCourseOfBusiness': 'the conduct of business in the ordinary course, consistent with past practice',
+            'MaterialAdverseEffect': 'a material adverse effect on the business, operations, or financial condition',
+            'KnowledgeQualifier': "to the knowledge of the specified party, based on actual knowledge",
+            'DisclosedInformation': 'information fairly disclosed in the disclosure schedules or other disclosed materials'
+        }
+        
+        base_definition = definitions.get(concept_name, f'{concept_name} as referenced in the document')
+        
+        # Enhance with context if available
+        if context and len(context) > 50:
+            # Extract key phrases from context
+            key_phrases = re.findall(r'[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*', context[:200])
+            if key_phrases:
+                enhanced = f"{base_definition} (context: {', '.join(key_phrases[:3])})"
+                return enhanced[:300]  # Limit length
+        
+        return base_definition
+    
+    def _llm_extract_implicit_concepts(
+        self,
+        document_content: str,
+        clauses: List[Clause]
+    ) -> List[Dict[str, Any]]:
+        """Use LLM to extract implicit legal concepts."""
+        try:
+            prompt = f"""Analyze the following legal document and identify implicit legal concepts that are referenced but not explicitly defined.
+
+Document excerpt:
+{document_content[:4000]}
+
+Look for:
+1. "OrdinaryCourseOfBusiness" - references to "ordinary course", "consistent with past practice", "normal business operations"
+2. "MaterialAdverseEffect" - references to "material adverse effect", "materially adversely affect", warranty qualifications
+3. "KnowledgeQualifier" - references to "to Seller's Knowledge", "to the best of knowledge", "actual knowledge"
+4. "DisclosedInformation" - references to "disclosed information", "fairly disclosed", "disclosure schedule"
+
+For each concept found, provide:
+- concept_name: The canonical name
+- evidence_text: The exact phrase from the document
+- context: Surrounding text (200 chars)
+- confidence: 0.0-1.0
+
+Return JSON array:
+[
+  {{
+    "concept_name": "OrdinaryCourseOfBusiness",
+    "evidence_text": "in the ordinary course of business",
+    "context": "...",
+    "confidence": 0.9
+  }}
+]
+
+Return ONLY valid JSON, no explanations."""
+
+            response = self.llm_service.generate_text(
+                prompt=prompt,
+                max_tokens=1000
+            )
+            
+            # Parse JSON response with robust error handling
+            import json
+            concepts = []
+            
+            try:
+                # Clean response
+                json_str = response.strip()
+                
+                # Remove markdown code blocks if present
+                if '```json' in json_str:
+                    json_str = re.sub(r'```json\s*', '', json_str)
+                    json_str = re.sub(r'```\s*$', '', json_str)
+                elif '```' in json_str:
+                    json_str = re.sub(r'```\s*', '', json_str)
+                
+                # Find JSON array
+                start = json_str.find('[')
+                end = json_str.rfind(']') + 1
+                if start >= 0 and end > start:
+                    json_str = json_str[start:end]
+                
+                # Try to parse JSON
+                if json_str.strip():
+                    concepts = json.loads(json_str)
+                    
+                    # Validate it's a list
+                    if not isinstance(concepts, list):
+                        concepts = []
+                else:
+                    logger.debug("LLM returned empty response for implicit concepts")
+                    concepts = []
+                    
+            except json.JSONDecodeError as e:
+                logger.warning(f"Failed to parse LLM JSON response for implicit concepts: {e}. Response: {response[:200]}")
+                concepts = []
+            except Exception as e:
+                logger.warning(f"Error parsing implicit concepts JSON: {e}")
+                concepts = []
+            
+            # Convert to implicit term format
+            implicit_concepts = []
+            for concept in concepts:
+                if not isinstance(concept, dict):
+                    continue
+                    
+                concept_name = concept.get("concept_name")
+                if not concept_name:
+                    continue
+                    
+                implicit_concepts.append({
+                    "type": "implicit_legal_concept",
+                    "name": concept_name,
+                    "reference_text": concept.get("evidence_text", ""),
+                    "context": concept.get("context", ""),
+                    "confidence": concept.get("confidence", 0.8),
+                    "extraction_method": "llm",
+                    "definition": self._infer_concept_definition(concept_name, concept.get("context", ""))
+                })
+                logger.debug(f"Found implicit concept: {concept_name}")
+            
+            return implicit_concepts
+            
+        except Exception as e:
+            logger.warning(f"LLM implicit concept extraction error: {e}")
+            return []
     
     def convert_implicit_terms_to_atoms(
         self,

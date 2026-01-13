@@ -367,43 +367,7 @@ def export_graph_to_reference_format(
         
         where_clause = " AND ".join(where_clauses) if where_clauses else "1=1"
         
-        # 1. Export Dictionary Table (Node Type definitions)
-        logger.info("Exporting Dictionary Table...")
-        
-        # Get document type for document-specific patterns
-        doc_type_key = None
-        doc_title = None
-        if document_id:
-            doc_query = """
-            MATCH (d:Document)
-            WHERE d.document_id = $document_id
-            RETURN d.title, d.document_type
-            LIMIT 1
-            """
-            doc_result = client.query(doc_query, {"document_id": document_id})
-            if doc_result:
-                doc_title = doc_result[0].get("title")
-                doc_type = doc_result[0].get("document_type", "")
-                from config.document_type_repository import detect_document_type
-                doc_type_key = detect_document_type(doc_title or "", doc_type)
-        
-        # Generate Dictionary Table using generator
-        dict_generator = DictionaryTableGenerator()
-        dict_table_rows = dict_generator.generate_dictionary_table(
-            document_type_key=doc_type_key,
-            document_title=doc_title
-        )
-        
-        dict_table_file = output_dir / "Dictionary_Table.csv"
-        with open(dict_table_file, 'w', newline='', encoding='utf-8') as f:
-            if dict_table_rows:
-                writer = csv.DictWriter(f, fieldnames=dict_table_rows[0].keys())
-                writer.writeheader()
-                writer.writerows(dict_table_rows)
-        
-        logger.info(f"✅ Dictionary Table exported: {dict_table_file} ({len(dict_table_rows)} rows)")
-        
-        # 2. Export Nodes (matching reference format)
+        # Export Nodes (matching reference format)
         logger.info("Exporting Nodes...")
         
         # Initialize node ID mapper
@@ -616,6 +580,14 @@ def export_graph_to_reference_format(
             formatted_source_id = node_id_mapper.get_node_id(source_id) if source_id else source_id
             formatted_target_id = node_id_mapper.get_node_id(target_id) if target_id else target_id
             
+            # Convert edge type to camelCase format (e.g., "DEFINED_IN" -> "definedIn")
+            def to_camel_case(s: str) -> str:
+                """Convert SNAKE_CASE to camelCase."""
+                parts = s.lower().split("_")
+                return parts[0] + "".join(word.capitalize() for word in parts[1:])
+            
+            edge_type_camel = to_camel_case(edge_type_str) if edge_type_str else ""
+            
             # Generate edge label (human-readable, lowercase with spaces)
             # Convert edge type like "DEFINED_IN" to "defined in"
             edge_label = edge_type_str.lower().replace("_", " ") if edge_type_str else ""
@@ -654,7 +626,7 @@ def export_graph_to_reference_format(
             edge_row = {
                 "Edge_ID": f"EDGE_{edge_counter:04d}",
                 "Source_Node": formatted_source_id,
-                "Edge_Type": edge_type_str,
+                "Edge_Type": edge_type_camel,
                 "Target_Node": formatted_target_id,
                 "Edge_Label": edge_label,
                 "Clause_Reference": clause_ref or "",
@@ -680,7 +652,6 @@ def export_graph_to_reference_format(
         logger.info(f"✅ Edges exported: {edges_file} ({len(edges_rows)} rows)")
         
         return {
-            "dictionary_table": str(dict_table_file),
             "nodes": str(nodes_file),
             "edges": str(edges_file),
             "output_dir": str(output_dir)

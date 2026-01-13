@@ -1,0 +1,393 @@
+# STOCK PURCHASE AGREEMENT
+
+This STOCK PURCHASE AGREEMENT (this “Agreement”) is made and entered into as of the ___ day of ____________, 20__ (the “Signing Date”), by and among:
+
+**The Company**, a corporation organized and existing under the laws of [●] (the “Seller”);
+
+**Founders**, the founders of The Company (the “Founders”);
+
+and
+
+**Requisite Investors**, the investors acquiring shares of The Company (the “Buyer”).
+
+**Tech Ventures observer** is acknowledged as an observer with respect to certain governance matters as set forth herein.
+
+The parties agree as follows:
+
+---
+
+## RECITALS
+
+WHEREAS, The Company is engaged in the business of developing and selling its products and services (the “Business”);
+
+WHEREAS, the Founders hold certain shares of stock in The Company subject to vesting and repurchase rights;
+
+WHEREAS, the Seller desires to sell, and the Buyer desires to purchase, all of the issued and outstanding shares of stock of The Company, subject to the terms and conditions set forth herein;
+
+WHEREAS, certain governance and consent rights are granted to the Requisite Investors and the Tech Ventures observer as set forth herein;
+
+NOW, THEREFORE, in consideration of the mutual covenants and agreements contained herein, the parties agree as follows:
+
+---
+
+## 1. DEFINITIONS, CONSTRUCTION AND INTERPRETATION
+
+### 1.1 Definitions
+
+In this Agreement, unless the context otherwise requires, the following terms shall have the meanings set forth below:
+
+- **“AccountingExpert”** means an expert from a reputable international accounting firm, that is not currently performing auditing or other services to any of the Parties or their Affiliates, either jointly appointed by the Parties or, failing agreement within ten (10) Business Days, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **“ApplicableLaw”** means the law applicable to this Agreement.
+
+- **“Business”** means the development and sale of the Products by The Company.
+
+- **“BusinessDay”** means a day other than a Saturday, Sunday or public holiday.
+
+- **“CarveOutCommittee”** means the joint committee established by the Parties to oversee and coordinate the Carve-Out, consisting of equal representatives appointed by Seller and Buyer.
+
+- **“CarveOutExpert”** means an expert in carve-out matters from a reputable international firm, jointly appointed by the Parties or, failing agreement, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **“CarveOutStepPlan”** means the detailed plan set forth in Schedule 8.1.1 identifying the actions required to effectuate the Carve-Out.
+
+- **“Closing Conditions”** means satisfactory completion of due diligence; negotiation and execution of definitive agreements; and fulfillment of all conditions precedent to Closing.
+
+- **“Closing”** means as soon as possible following execution of this Agreement (the “Closing Date”).
+
+- **“Consent Required for Payment of Dividends”** means the requirement that Requisite Investors must consent to any payment of dividends on any class of stock.
+
+- **“Conversion”** means 1:1 upon the election of the holder, with mandatory automatic conversion of all preferred shares into common shares.
+
+- **“Deemed Liquidation Event”** means a liquidation, winding up, merger, acquisition or sale, transfer of stock or other similar event as defined in the Company’s governing documents.
+
+- **“Directors”** means the voting members of the board of directors of The Company.
+
+- **“DisclosedInformation”** means the material made available in Schedule 1.1DI.
+
+- **“EffectiveTime”** means 12:01 a.m. on the Closing Date.
+
+- **“Encumbrance”** means any encumbrance including mortgage, charge, pledge, lien or other restriction.
+
+- **“Exception Repurchase Employee Consultant Termination”** means repurchases from an employee or consultant upon termination of services at no greater than cost are excepted from certain repurchase restrictions.
+
+- **“FairlyDisclosed”** means having disclosed in writing in such a manner and with sufficient detail and in such context so that, on a review of the relevant documentation by the recipient together with its professional third party advisors, such recipient would be in a position to make a reasonable assessment of the nature, scope and consequences of the matter disclosed.
+
+- **“Founders”** means Joe Smith and Jane Jones.
+
+- **“Founder Vesting”** means the common shares held by each of the Founders shall vest as follows: 16.15% will vest upon Closing, and the remainder will vest monthly over the following 48 months, subject to acceleration as set forth herein.
+
+- **“Knowledge”** means to the Seller’s Knowledge, meaning the actual knowledge of the key members of the Seller’s management team after reasonable inquiry.
+
+- **“LongStopDate”** means the date falling twelve (12) months after the Signing Date, or such later date as the Parties may agree in writing.
+
+- **“Loss”** means without duplication, any and all direct losses, damages, liabilities, costs and expenses (including reasonable attorney fees and costs), settlements, judgments, charges, fines, penalties, interest and environmental remediation costs, and any reasonably foreseeable consequential losses.
+
+- **“Option Pool Reserve”** means prior to the Closing, the Company shall have reserved such number of shares of common stock as agreed for issuance under the Company’s equity incentive plans.
+
+- **“OrdinaryCourseOfBusiness”** means the ordinary course of business consistent with past practice.
+
+- **“Other Rights”** means the Series Seed Preferred will have customary rights associated with a venture capital investment as set forth in the Company’s governing documents.
+
+- **“Protective Provisions”** means the Series Seed Preferred will vote with the Common on an as-converted basis, except as otherwise provided herein.
+
+- **“Security”** means Series Seed Preferred Stock (the “Series Seed Preferred”).
+
+- **“SigningDate”** means the date of execution of this Agreement.
+
+- **“The Requisite Investors must consent to”** means (i) any amendment or waiver of any provision of the Company’s Amended and Restated Certificate of Incorporation or bylaws in a manner that adversely affects rights of any Series of Preferred Stock; (ii) any creation or issuance of any senior or pari passu security; (iii) any Deemed Liquidation Event; (iv) any exclusive license, lease, sale, distribution or other disposition of products or intellectual property outside the ordinary course of business; (v) any increase or decrease to the authorized number of shares of stock; (vi) any increase or decrease to the authorized size of the Board; (vii) any redemption or repurchase of any shares of any class of stock except repurchases from employee or consultant upon termination at no greater than cost; and (viii) any increase in the option pool.
+
+---
+
+## 2. PURCHASE AND SALE
+
+### 2.1 Sale and Transfer of Shares
+
+Subject to the terms and conditions of this Agreement, the Seller hereby sells, assigns, transfers, conveys and delivers to the Buyer, and the Buyer hereby purchases and acquires from the Seller, all of the issued and outstanding shares of stock of The Company (the “Shares”), free and clear of all Encumbrances, except as otherwise permitted herein.
+
+### 2.2 Transfer Outside Ordinary Course of Business
+
+The parties acknowledge that the transfer of the Shares is outside of the ordinary course of business of The Company.
+
+### 2.3 Consent Requirements
+
+The parties acknowledge and agree that the Requisite Investors must consent to the following actions of The Company:
+
+- Any payment of dividends on any class of stock;
+
+- Any amendment or waiver of any provision of the Company’s Amended and Restated Certificate of Incorporation or bylaws adversely affecting rights of any Series of Preferred Stock;
+
+- Any creation or issuance of any senior or pari passu security;
+
+- Any Deemed Liquidation Event;
+
+- Any exclusive license, lease, sale, distribution or other disposition of products or intellectual property outside the ordinary course of business;
+
+- Any increase or decrease to the authorized number of shares of stock;
+
+- Any increase or decrease to the authorized size of the Board;
+
+- Any redemption or repurchase of any shares of any class of stock except repurchases from employee or consultant upon termination at no greater than cost;
+
+- Any increase in the option pool.
+
+Additionally, the consent of the Tech Ventures observer is required for:
+
+- Any changes to equity or cash compensation of the Founders;
+
+- Any transaction with any director or officer outside the ordinary course of business.
+
+### 2.4 Repurchase Option on Unvested Shares
+
+The Company shall have a repurchase option on unvested shares of each Founder at cost in the event of any termination or resignation of such Founder, subject to the Exception Repurchase Employee Consultant Termination.
+
+---
+
+## 3. PURCHASE PRICE AND PAYMENT
+
+### 3.1 Purchase Price
+
+The purchase price for the Shares shall be determined as agreed by the parties and set forth in a separate schedule or exhibit to this Agreement. The parties acknowledge that the purchase price reflects the value of the Shares transferred outside of the ordinary course of business.
+
+### 3.2 Payment Terms
+
+Payment of the purchase price shall be made by wire transfer of immediately available funds to an account designated by the Seller on the Closing Date, subject to any adjustments as provided in this Agreement.
+
+---
+
+## 4. REPRESENTATIONS AND WARRANTIES
+
+### 4.1 Representations and Warranties of the Seller
+
+The Seller represents and warrants to the Buyer as follows, subject to the limitations and qualifications set forth in the disclosure schedules:
+
+(a) Organization and Authority. The Company is duly organized, validly existing and in good standing under the laws of its jurisdiction of incorporation and has all requisite corporate power and authority to own its assets and conduct its business as presently conducted.
+
+(b) Title to Shares. The Seller is the sole legal and beneficial owner of the Shares, free and clear of all Encumbrances.
+
+(c) No Conflicts. The execution and delivery of this Agreement and the consummation of the transactions contemplated hereby do not and will not violate any Applicable Law or result in any breach of or default under any material agreement.
+
+(d) Financial Statements. The financial statements of the Company fairly present the financial condition of the Company as of the dates and for the periods indicated.
+
+(e) Compliance with Laws. The Company is in compliance with all material Applicable Laws.
+
+(f) Absence of Certain Changes. Since the date of the latest financial statements, the Company has conducted its business only in the ordinary course consistent with past practice and has not engaged in any transaction outside of the ordinary course of business except as disclosed.
+
+### 4.2 Representations and Warranties of the Buyer
+
+The Buyer represents and warrants to the Seller as follows:
+
+(a) Organization and Authority. The Buyer is duly organized, validly existing and in good standing under the laws of its jurisdiction of organization and has all requisite power and authority to enter into this Agreement and consummate the transactions contemplated hereby.
+
+(b) Authorization. The execution and delivery of this Agreement by the Buyer and the consummation of the transactions contemplated hereby have been duly authorized by all necessary corporate action.
+
+(c) No Conflicts. The execution and delivery of this Agreement and the consummation of the transactions contemplated hereby do not and will not violate any Applicable Law or result in any breach of or default under any material agreement to which the Buyer is a party.
+
+### 4.3 Founder Vesting and Acceleration
+
+The common shares held by each of the Founders shall vest as follows:
+
+- 16.15% will vest upon Closing;
+
+- The remainder will vest monthly over the following 48 months;
+
+- Vesting shall accelerate as follows:
+
+  1. At cost in the event of any termination or resignation of such Founder;
+
+  2. 100% of the unvested common shares shall vest in full if both (i) control of the Company is transferred and (ii) such Founder's employment is terminated without cause or such Founder terminates his employment for good reason within 12 months thereafter.
+
+---
+
+## 5. COVENANTS
+
+### 5.1 Conduct of Business Prior to Closing
+
+The Seller covenants that, between the Signing Date and the Closing Date, The Company shall conduct its business only in the ordinary course consistent with past practice and shall not engage in any transaction outside of the ordinary course of business without the prior written consent of the Requisite Investors and, where applicable, the Tech Ventures observer.
+
+### 5.2 Consent Rights
+
+The Seller shall obtain the prior written consent of the Requisite Investors for any of the following actions:
+
+- Payment of dividends on any class of stock;
+
+- Amendment or waiver of any provision of the Company’s Amended and Restated Certificate of Incorporation or bylaws adversely affecting rights of any Series of Preferred Stock;
+
+- Creation or issuance of any senior or pari passu security;
+
+- Any Deemed Liquidation Event;
+
+- Any exclusive license, lease, sale, distribution or other disposition of products or intellectual property outside the ordinary course of business;
+
+- Increase or decrease to the authorized number of shares of stock;
+
+- Increase or decrease to the authorized size of the Board;
+
+- Redemption or repurchase of any shares of any class of stock except repurchases from employee or consultant upon termination at no greater than cost;
+
+- Increase in the option pool.
+
+The consent of the Tech Ventures observer is required for any changes to equity or cash compensation of the Founders and for any transactions with directors or officers outside the ordinary course of business.
+
+### 5.3 Confidentiality
+
+Each party agrees to keep confidential and not disclose to any third party any confidential information received from the other party, except as required by law or with prior written consent.
+
+---
+
+## 6. CONDITIONS PRECEDENT
+
+The obligations of the parties to consummate the transactions contemplated by this Agreement are subject to the satisfaction or waiver of the following conditions precedent:
+
+(a) Satisfactory completion of due diligence by the Buyer;
+
+(b) Negotiation and execution of definitive agreements;
+
+(c) Receipt of all necessary consents, approvals and waivers, including but not limited to those required from the Requisite Investors and the Tech Ventures observer;
+
+(d) No material adverse change in the business, operations, financial condition or prospects of The Company;
+
+(e) Compliance with all applicable laws and regulations;
+
+(f) Delivery of all required documents and instruments at Closing.
+
+---
+
+## 7. CLOSING
+
+### 7.1 Closing Date and Place
+
+The Closing shall take place at such time and place as the parties may agree, but in any event no later than the LongStopDate, unless extended by mutual written agreement.
+
+### 7.2 Deliveries at Closing
+
+At the Closing, the Seller shall deliver to the Buyer:
+
+- Certificates representing the Shares, duly endorsed or accompanied by stock powers duly executed in blank;
+
+- Resignations of directors and officers as agreed;
+
+- Such other documents and instruments as may be reasonably requested by the Buyer.
+
+At the Closing, the Buyer shall deliver to the Seller:
+
+- The purchase price in accordance with Section 3;
+
+- Such other documents and instruments as may be reasonably requested by the Seller.
+
+---
+
+## 8. TAX MATTERS
+
+### 8.1 Tax Covenant
+
+The Seller shall be responsible for all taxes, assessments, and other governmental charges imposed on or relating to The Company for all periods prior to the Closing Date.
+
+### 8.2 Tax Returns and Cooperation
+
+The Seller shall prepare and file all tax returns for periods prior to the Closing Date, and the Buyer shall prepare and file all tax returns for periods after the Closing Date. The parties shall cooperate and provide each other with information reasonably necessary to prepare such returns.
+
+### 8.3 Tax Indemnification
+
+The Seller shall indemnify and hold harmless the Buyer from and against any tax liabilities, penalties, interest or other costs arising from periods prior to the Closing Date.
+
+---
+
+## 9. INDEMNIFICATION
+
+### 9.1 Indemnification by Seller
+
+The Seller shall indemnify, defend and hold harmless the Buyer and its affiliates, officers, directors, employees and agents from and against any and all Losses arising out of or resulting from:
+
+(a) Any breach of any representation, warranty, covenant or agreement of the Seller contained in this Agreement;
+
+(b) Any liability or obligation of The Company arising prior to the Closing Date;
+
+(c) Any Taxes relating to periods prior to the Closing Date.
+
+### 9.2 Cap on Indemnification
+
+The aggregate liability of the Seller under this Section 9 shall not exceed EUR 10,365,042.35, which represents 100% of the Base Purchase Price.
+
+### 9.3 Basket
+
+The Buyer shall not be entitled to indemnification for any Losses unless such Losses exceed EUR 500,000 (the “Basket Amount”). The Basket shall be a deductible basket.
+
+### 9.4 Survival Periods
+
+The representations and warranties of the Seller shall survive the Closing for a period of 18 months, except for fundamental representations which shall survive for 36 months.
+
+### 9.5 Escrow
+
+[Not specified in Deal Facts; standard market terms apply.]
+
+### 9.6 Notice and Claims
+
+The Buyer shall notify the Seller promptly in writing of any claim for indemnification, specifying the nature and amount of the claim.
+
+---
+
+## 10. GENERAL PROVISIONS
+
+### 10.1 Notices
+
+All notices, requests, demands and other communications under this Agreement shall be in writing and shall be deemed to have been duly given when delivered personally, sent by confirmed facsimile or electronic mail, or mailed by certified or registered mail, postage prepaid, to the parties at their respective addresses set forth below or at such other address as a party may designate by notice hereunder.
+
+### 10.2 Assignment
+
+Neither party may assign or transfer its rights or obligations under this Agreement without the prior written consent of the other party, except to an affiliate or successor entity.
+
+### 10.3 Entire Agreement
+
+This Agreement, including all schedules and exhibits hereto, constitutes the entire agreement among the parties with respect to the subject matter hereof and supersedes all prior agreements and understandings, whether written or oral.
+
+### 10.4 Amendments
+
+This Agreement may be amended or modified only by a written instrument executed by all parties.
+
+### 10.5 Severability
+
+If any provision of this Agreement is held to be invalid or unenforceable, the remaining provisions shall continue in full force and effect.
+
+### 10.6 Governing Law and Dispute Resolution
+
+This Agreement shall be governed by and construed in accordance with the laws of [●]. Any dispute arising out of or in connection with this Agreement shall be finally settled by arbitration in Stockholm under the rules of the Stockholm Chamber of Commerce Arbitration Institute.
+
+---
+
+## SIGNATURES
+
+IN WITNESS WHEREOF, the parties hereto have caused this Agreement to be executed by their duly authorized representatives as of the date first written above.
+
+---
+
+**The Company**  
+By: ___________________________  
+Name:  
+Title:  
+
+---
+
+**Founders**  
+By: ___________________________  
+Name: Joe Smith  
+
+By: ___________________________  
+Name: Jane Jones  
+
+---
+
+**Requisite Investors**  
+By: ___________________________  
+Name:  
+Title:  
+
+---
+
+**Tech Ventures observer**  
+Acknowledged by: ___________________________  
+Name:  
+Title:  
+
+---
+
+# END OF AGREEMENT

@@ -1,0 +1,126 @@
+# SIMPLE AGREEMENT FOR FUTURE EQUITY
+
+This Simple Agreement for Future Equity (this "Agreement") is entered into as of [TBD] (the "Effective Date"), by and between transferred (the "Company") and Requisite Investors (the "Investor").
+
+## 1. DEFINITIONS
+
+**1.1 "Company"** means transferred, a corporation duly organized and validly existing under the laws of its jurisdiction of incorporation.
+
+**1.2 "Investor"** means Requisite Investors, the party investing in The Company pursuant to this Agreement.
+
+**1.3 "Principal Amount"** means the amount invested by the Investor under this Agreement, to be determined.
+
+**1.4 "Conversion Event"** means the occurrence of any of the following events:
+
+- A Qualified Financing;
+- A Liquidity Event;
+- A Dissolution Event.
+
+**1.5 "Qualified Financing"** means The Company's next equity financing in which The Company issues and sells shares of its Stock to investors for aggregate gross proceeds to The Company of at least [TBD].
+
+**1.6 "Conversion Cap"** means the valuation cap applicable to conversion of this Agreement into equity, to be determined.
+
+**1.7 "Conversion Discount"** means the discount applicable to conversion of this Agreement into equity, to be determined.
+
+**1.8 "Liquidity Event"** means a Change of Control or an initial public offering ("IPO") of The Company’s Stock.
+
+**1.9 "Maturity Date"** means the date on which this Agreement matures, to be determined.
+
+**1.10 "Observer"** means Tech Ventures observer, who shall have consent rights as set forth herein.
+
+**1.11 "Founders"** means Founders, the original equity holders and key executives of The Company.
+
+## 2. INVESTMENT AMOUNT
+
+**2.1 Investment.** The Investor agrees to invest the Principal Amount of USD [TBD] in The Company pursuant to the terms of this Agreement.
+
+**2.2 Payment.** The Principal Amount shall be paid by the Investor to The Company in immediately available funds on or before the Effective Date.
+
+**2.3 Use of Proceeds.** The proceeds from the investment shall be used by The Company for general corporate purposes, including working capital and business development, unless otherwise agreed.
+
+## 3. CONVERSION TERMS
+
+**3.1 Conversion Mechanics.** Upon the occurrence of a Conversion Event, the Principal Amount shall convert into shares of The Company's Stock on a 1:1 basis subject to the Conversion Cap and Conversion Discount.
+
+**3.2 Conversion Cap and Discount.** The specific Conversion Cap and Conversion Discount applicable to this Agreement are to be determined.
+
+**3.3 Conversion Price.** The conversion price per share shall be the lesser of (a) the price per share based on the Conversion Cap and (b) the price per share based on applying the Conversion Discount to the price per share paid by investors in the Qualified Financing.
+
+## 4. CONVERSION EVENTS
+
+**4.1 Qualified Financing.** Upon the closing of a Qualified Financing, the Principal Amount shall automatically convert into shares of Stock issued in such financing at the conversion price described in Section 3.
+
+**4.2 Liquidity Event.** In the event of a Liquidity Event prior to conversion, the Investor shall receive, at its option, either (a) a cash payment equal to the Principal Amount or (b) automatically convert the Principal Amount into shares of Stock immediately prior to such event.
+
+**4.3 Dissolution Event.** Upon a Dissolution Event, the Investor shall be entitled to receive a payment equal to the Principal Amount, subject to available assets.
+
+## 5. INTEREST TERMS
+
+Interest terms to be determined.
+
+## 6. REPAYMENT TERMS
+
+Repayment terms to be determined.
+
+## 7. PRO-RATA RIGHTS
+
+**7.1 Right to Participate.** The Investor shall have the right to participate pro-rata in subsequent equity financings of The Company, subject to customary exceptions and limitations.
+
+## 8. GENERAL PROVISIONS
+
+**8.1 Consent Rights.** The Requisite Investors must consent to the following actions by The Company:
+
+- Any amendment or waiver of any provision of The Company's Amended and Restated Certificate of Incorporation or bylaws adversely affecting rights of any series of Preferred Stock;
+- Any creation or issuance of any senior or pari passu security;
+- Any Deemed Liquidation Event;
+- Any exclusive license, lease, sale, distribution or other disposition of products or intellectual property outside the ordinary course of business;
+- Any increase or decrease to the authorized number of shares of Stock;
+- Any increase or decrease to the authorized size of the Board;
+- Any increase in the option pool;
+- Any redemption or repurchase of any shares of any class of Stock, except repurchases from an employee or consultant upon termination of services at no greater than cost;
+- Any payment of dividends on any class of Stock.
+
+**8.2 Observer Consent Rights.** The Tech Ventures observer must consent to:
+
+- Any changes to the equity or cash compensation of the Founders;
+- Any transaction with any director or officer of The Company outside the ordinary course of business.
+
+**8.3 Vesting Acceleration.** 
+
+- 12.11% of the unvested common shares shall vest upon a transfer of control of The Company.
+- 100% of the unvested common shares shall vest in full if both (i) control of The Company is transferred and (ii) such Founder's employment is terminated without cause or such Founder terminates employment for good reason within 12 months thereafter.
+- 16.15% of shares will vest upon Closing.
+- The remainder of shares will vest monthly over the following 48 months.
+
+**8.4 Repurchase Option.** The Company shall have a repurchase option on unvested shares of each Founder at cost in the event of any termination or resignation of such Founder.
+
+**8.5 Voting Rights.** Preferred Stock will vote together with Common Stock on an as-needed-converted basis.
+
+**8.6 Governing Law.** This Agreement shall be governed by and construed in accordance with the laws of [TBD].
+
+**8.7 Notices.** All notices under this Agreement shall be in writing and delivered to the addresses of the parties as set forth herein or as otherwise designated in writing.
+
+**8.8 Entire Agreement.** This Agreement constitutes the entire agreement between the parties with respect to the subject matter hereof and supersedes all prior agreements and understandings.
+
+**8.9 Amendments and Waivers.** Any amendment or waiver of any provision of this Agreement shall require the consent of the Requisite Investors.
+
+**8.10 Binding Effect.** This Agreement shall be binding upon and inure to the benefit of the parties and their respective successors and permitted assigns.
+
+---
+
+IN WITNESS WHEREOF, the parties have executed this Simple Agreement for Future Equity as of the Effective Date.
+
+**transferred**  
+By: ___________________________  
+Name: [TBD]  
+Title: [TBD]  
+
+**Requisite Investors**  
+By: ___________________________  
+Name: [TBD]  
+Title: [TBD]  
+
+**Tech Ventures observer** (Acknowledged)  
+By: ___________________________  
+Name: [TBD]  
+Title: [TBD]
