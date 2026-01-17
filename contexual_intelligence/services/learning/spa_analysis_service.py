@@ -12,7 +12,7 @@ Maps LOI information to SPA sections.
 import logging
 from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, asdict
-from contexual_intelligence.services.learning.reference_document_service import ReferenceDocumentService
+from services.learning.reference_document_service import ReferenceDocumentService
 
 logger = logging.getLogger(__name__)
 

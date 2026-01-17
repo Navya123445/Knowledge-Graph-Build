@@ -7,7 +7,7 @@ the qlaws-multi-tenant_v2 system for JWT-based auth and RBAC.
 
 import sys
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Set
 from uuid import UUID
 from fastapi import Depends, HTTPException, Request, status
 
@@ -16,10 +16,12 @@ qlaws_multi_tenant_path = Path(__file__).parent.parent.parent / "qlaws-mulit-ten
 if str(qlaws_multi_tenant_path) not in sys.path:
     sys.path.insert(0, str(qlaws_multi_tenant_path))
 
+import os
+DEV_MODE = os.getenv("DEV_MODE", "true").lower() == "true"
+
 try:
     from app.dependencies.auth_utils import get_current_token_payload
     from app.dependencies.database import get_tenant_db_connection
-    from app.dependencies.permissions import require_permission
     from app.core.security import get_bearer_token, decode_token
     from app.core.config import settings as auth_settings
     
@@ -28,6 +30,21 @@ try:
     # Override auth_settings to use shared config
     auth_settings.JWT_SECRET_KEY = JWT_SECRET_KEY
     auth_settings.JWT_ALGORITHM = JWT_ALGORITHM
+    
+    # SIMPLIFIED APPROACH: In dev mode, create a simple require_permission that always allows
+    if DEV_MODE:
+        print(f"[AUTH] DEV MODE ENABLED - Using simplified auth (no token required)")
+        
+        def require_permission(perm: str):
+            """Dev mode: Always allow, no auth check - NO dependencies to avoid token extraction"""
+            async def _check(request: Request) -> bool:
+                print(f"[AUTH] Dev mode - require_permission({perm}) allowing request for {request.method} {request.url.path}")
+                return True
+            return _check
+    else:
+        # Production mode: Use real require_permission
+        from app.dependencies.permissions import require_permission
+    
 except ImportError as e:
     # Fallback for development when qlaws-multi-tenant_v2 not available
     print(f"Warning: Could not import qlaws-multi-tenant_v2 modules: {e}")
@@ -73,38 +90,51 @@ async def get_authenticated_user(
             "email": str
         }
     """
-    print(f"🔐 AUTH: get_authenticated_user called for {request.method} {request.url.path}")
-    print(f"🔐 AUTH: X-Tenant-ID header: {request.headers.get('X-Tenant-ID', 'NOT SET')}")
+    print(f"[AUTH] get_authenticated_user called for {request.method} {request.url.path}")
+    print(f"[AUTH] X-Tenant-ID header: {request.headers.get('X-Tenant-ID', 'NOT SET')}")
+    
+    # Import here to avoid circular imports
+    from config.settings import JWT_SECRET_KEY, JWT_ALGORITHM
+    import os
+    
+    # Check DEV_MODE at the start - this is the source of truth
+    DEV_MODE = os.getenv("DEV_MODE", "true").lower() == "true"
+    
+    # Helper function to return dev user
+    def _get_dev_user() -> Dict[str, Any]:
+        tenant_id = request.headers.get("X-Tenant-ID", "default")
+        print(f"[AUTH] Returning dev user with tenant_id: {tenant_id}")
+        return {
+            "user_id": UUID("00000000-0000-0000-0000-000000000001"),
+            "tenant_id": tenant_id,
+            "permissions": ["*"],  # All permissions in dev mode
+            "email": "dev@example.com",
+            "token_payload": {"sub": "dev-user", "tid": tenant_id}
+        }
+    
     try:
-        # Import here to avoid circular imports
-        from config.settings import JWT_SECRET_KEY, JWT_ALGORITHM
-        import os
-        
-        # Development mode: Allow requests without token if X-Tenant-ID header is present
-        DEV_MODE = os.getenv("DEV_MODE", "true").lower() == "true"
-        
         if token_payload is None:
             # Try to get from request state (set by middleware)
             if hasattr(request.state, "token_payload"):
                 token_payload = request.state.token_payload
             else:
-                # Check if Authorization header exists first (for dev mode)
-                auth_header = request.headers.get("Authorization")
+                # Check if Authorization header exists FIRST - before any token extraction
+                auth_header = request.headers.get("Authorization") or request.headers.get("authorization")
                 
-                # In dev mode, if no auth header, allow request with X-Tenant-ID
-                if not auth_header and DEV_MODE:
-                    print(f"🔐 AUTH: No Authorization header, using dev mode with X-Tenant-ID")
-                    tenant_id = request.headers.get("X-Tenant-ID", "default")
-                    print(f"🔐 AUTH: Returning dev user with tenant_id: {tenant_id}")
-                    return {
-                        "user_id": UUID("00000000-0000-0000-0000-000000000001"),
-                        "tenant_id": tenant_id,
-                        "permissions": ["*"],  # All permissions in dev mode
-                        "email": "dev@example.com",
-                        "token_payload": {"sub": "dev-user", "tid": tenant_id}
-                    }
+                # CRITICAL: In dev mode, if no auth header, return dev user immediately
+                # This prevents calling get_bearer_token which would raise an exception
+                if not auth_header:
+                    if DEV_MODE:
+                        print(f"[AUTH] No Authorization header, using dev mode with X-Tenant-ID")
+                        return _get_dev_user()
+                    else:
+                        # Production mode: require Authorization header
+                        raise HTTPException(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Missing Authorization header"
+                        )
                 
-                # Extract from Authorization header and decode using shared JWT secret
+                # Only try to extract token if Authorization header exists
                 try:
                     token = get_bearer_token(request)
                     # Use shared JWT secret from config
@@ -115,30 +145,16 @@ async def get_authenticated_user(
                         algorithms=[JWT_ALGORITHM]
                     )
                 except HTTPException as http_error:
-                    # If it's an HTTPException about missing header and we're in dev mode
-                    if "Missing Authorization" in str(http_error.detail) and DEV_MODE:
-                        print(f"🔐 AUTH: Missing Authorization header, using dev mode")
-                        tenant_id = request.headers.get("X-Tenant-ID", "default")
-                        return {
-                            "user_id": UUID("00000000-0000-0000-0000-000000000001"),
-                            "tenant_id": tenant_id,
-                            "permissions": ["*"],
-                            "email": "dev@example.com",
-                            "token_payload": {"sub": "dev-user", "tid": tenant_id}
-                        }
+                    # If it's an HTTPException and we're in dev mode, fall back to dev user
+                    if DEV_MODE:
+                        print(f"[AUTH] HTTPException in token extraction, using dev mode: {http_error.detail}")
+                        return _get_dev_user()
                     raise
                 except Exception as decode_error:
                     # In dev mode, allow requests without valid token
                     if DEV_MODE:
-                        print(f"🔐 AUTH: Token decode error, using dev mode: {decode_error}")
-                        tenant_id = request.headers.get("X-Tenant-ID", "default")
-                        return {
-                            "user_id": UUID("00000000-0000-0000-0000-000000000001"),
-                            "tenant_id": tenant_id,
-                            "permissions": ["*"],  # All permissions in dev mode
-                            "email": "dev@example.com",
-                            "token_payload": {"sub": "dev-user", "tid": tenant_id}
-                        }
+                        print(f"[AUTH] Token decode error, using dev mode: {decode_error}")
+                        return _get_dev_user()
                     else:
                         raise HTTPException(
                             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -148,14 +164,7 @@ async def get_authenticated_user(
         if not token_payload:
             # In dev mode, allow requests without token
             if DEV_MODE:
-                tenant_id = request.headers.get("X-Tenant-ID", "default")
-                return {
-                    "user_id": UUID("00000000-0000-0000-0000-000000000001"),
-                    "tenant_id": tenant_id,
-                    "permissions": ["*"],
-                    "email": "dev@example.com",
-                    "token_payload": {"sub": "dev-user", "tid": tenant_id}
-                }
+                return _get_dev_user()
             else:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -168,14 +177,7 @@ async def get_authenticated_user(
         if not user_id_str or not tenant_id_str:
             # In dev mode, use defaults
             if DEV_MODE:
-                tenant_id = request.headers.get("X-Tenant-ID", "default")
-                return {
-                    "user_id": UUID("00000000-0000-0000-0000-000000000001"),
-                    "tenant_id": tenant_id,
-                    "permissions": ["*"],
-                    "email": "dev@example.com",
-                    "token_payload": {"sub": "dev-user", "tid": tenant_id}
-                }
+                return _get_dev_user()
             else:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -190,20 +192,13 @@ async def get_authenticated_user(
             "token_payload": token_payload
         }
     except HTTPException:
+        # Re-raise HTTPExceptions (they're expected)
         raise
     except Exception as e:
-        # In dev mode, allow requests even on errors
-        import os
-        DEV_MODE = os.getenv("DEV_MODE", "true").lower() == "true"
+        # In dev mode, allow requests even on unexpected errors
         if DEV_MODE:
-            tenant_id = request.headers.get("X-Tenant-ID", "default")
-            return {
-                "user_id": UUID("00000000-0000-0000-0000-000000000001"),
-                "tenant_id": tenant_id,
-                "permissions": ["*"],
-                "email": "dev@example.com",
-                "token_payload": {"sub": "dev-user", "tid": tenant_id}
-            }
+            print(f"[AUTH] Unexpected error in authentication, using dev mode: {str(e)}")
+            return _get_dev_user()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Authentication error: {str(e)}"

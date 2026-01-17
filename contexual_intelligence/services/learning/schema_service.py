@@ -16,9 +16,9 @@ from typing import Dict, Any, List, Optional
 from pathlib import Path
 from dataclasses import dataclass, asdict, field
 from collections import defaultdict
-from contexual_intelligence.services.learning.spa_analysis_service import SPAAnalysisService
-from contexual_intelligence.services.learning.reference_document_service import ReferenceDocumentService
-from contexual_intelligence.services.generation.llm_service import LLMService
+from services.learning.spa_analysis_service import SPAAnalysisService
+from services.learning.reference_document_service import ReferenceDocumentService
+from services.generation.llm_service import LLMService
 # Lazy import Neo4jClient to avoid circular dependencies
 # Neo4jClient will be imported only when needed
 
@@ -107,7 +107,7 @@ class SchemaService:
     def neo4j_client(self):
         """Lazy initialization of Neo4jClient to avoid circular imports."""
         if self._neo4j_client is None:
-            from contexual_intelligence.services.ontology.neo4j_client import Neo4jClient
+            from services.ontology.neo4j_client import Neo4jClient
             self._neo4j_client = Neo4jClient()
         return self._neo4j_client
     

@@ -8,9 +8,9 @@ Provides few-shot learning capabilities for extraction and generation:
 - Backward mapping (LOI → SPA)
 """
 
-from contexual_intelligence.services.learning.reference_document_service import ReferenceDocumentService, ReferenceDocument
-from contexual_intelligence.services.learning.spa_analysis_service import SPAAnalysisService, SPASection, SPAPattern, SPAAnalysisResult, LOISPAMapping, BackwardMappingResult
-from contexual_intelligence.services.learning.schema_service import SchemaService, ExtractionSchema, EntityType, RelationshipType
+from services.learning.reference_document_service import ReferenceDocumentService, ReferenceDocument
+from services.learning.spa_analysis_service import SPAAnalysisService, SPASection, SPAPattern, SPAAnalysisResult, LOISPAMapping, BackwardMappingResult
+from services.learning.schema_service import SchemaService, ExtractionSchema, EntityType, RelationshipType
 
 __all__ = [
     "ReferenceDocumentService",

@@ -9,9 +9,10 @@ REST API endpoints for:
 - Decision Trace retrieval
 """
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Header, Request
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Header, Request, Body
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel
 import logging
@@ -28,7 +29,25 @@ _contexual_intelligence_dir = Path(__file__).parent.parent  # Points to contexua
 if str(_contexual_intelligence_dir) not in sys.path:
     sys.path.insert(0, str(_contexual_intelligence_dir))
 
-# Import services
+# Add project root to path to import test_any_document pipeline
+_project_root = Path(__file__).parent.parent.parent  # Points to ontology_multi_tenant/
+if str(_project_root) not in sys.path:
+    sys.path.insert(0, str(_project_root))
+
+# Setup basic logger for import error handling
+import logging
+_temp_logger = logging.getLogger(__name__)
+
+# Import complete pipeline function from test_any_document.py
+try:
+    from test_any_document import test_document_pipeline
+    PIPELINE_AVAILABLE = True
+except ImportError as e:
+    _temp_logger.warning(f"Could not import test_document_pipeline from test_any_document.py: {e}")
+    PIPELINE_AVAILABLE = False
+    test_document_pipeline = None
+
+# Import services (still needed for other endpoints)
 from services.matter.matter_service import MatterService
 from services.matter.document_service import DocumentService
 from services.ontology.ontology_service import OntologyService
@@ -98,6 +117,21 @@ async def log_requests(request: Request, call_next):
     if request.url.path.startswith("/matters") and request.method in ["POST", "GET"]:
         print(f"   Query: {dict(request.query_params)}")
         print(f"   Headers: X-Tenant-ID={request.headers.get('X-Tenant-ID', 'NOT SET')}")
+        # Log request body for POST requests
+        if request.method == "POST":
+            try:
+                body = await request.body()
+                if body:
+                    import json
+                    try:
+                        body_json = json.loads(body.decode('utf-8'))
+                        print(f"   Body: {body_json}")
+                    except:
+                        print(f"   Body (raw): {body.decode('utf-8', errors='ignore')[:200]}")
+                else:
+                    print(f"   Body: (empty)")
+            except Exception as e:
+                print(f"   Body: (could not read: {e})")
     response = await call_next(request)
     print(f"📤 RESPONSE: {response.status_code} for {request.method} {request.url.path}")
     logger.info(f"RESPONSE: {response.status_code} for {request.method} {request.url.path}")
@@ -239,6 +273,17 @@ async def internal_error_handler(request, exc):
         content={"error": "Internal server error", "detail": "An unexpected error occurred"}
     )
 
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Handle 422 validation errors with detailed logging"""
+    print(f"❌ VALIDATION ERROR 422: Request was {request.method} {request.url.path}")
+    print(f"❌ Validation errors: {exc.errors()}")
+    logger.error(f"Validation error for {request.method} {request.url.path}: {exc.errors()}")
+    return JSONResponse(
+        status_code=422,
+        content={"error": "Validation error", "detail": exc.errors()}
+    )
+
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
     print(f"❌ HTTP EXCEPTION {exc.status_code}: {exc.detail}")
@@ -279,24 +324,181 @@ async def test_endpoint():
     return {"message": "Backend is reachable!", "timestamp": str(datetime.now())}
 
 @app.post("/test-upload")
-async def test_upload_endpoint(file: UploadFile = File(...)):
-    """Test upload endpoint without authentication to verify file upload works"""
+async def test_upload_endpoint(
+    file: UploadFile = File(...),
+    matter_id: Optional[str] = None
+):
+    """
+    Test upload endpoint without authentication to verify file upload and processing works.
+    
+    This endpoint uses the complete document processing pipeline from test_any_document.py:
+    1. Document Ingestion (PDF parsing, classification)
+    2. Graph Building (clause extraction, Decision Atom extraction)
+    3. Draft Generation (if Decision Atoms found)
+    4. Graph Export to CSV
+    
+    The pipeline processes everything in one go and returns complete results.
+    
+    Args:
+        file: Uploaded PDF file
+        matter_id: Optional matter ID. If not provided, auto-generated from filename.
+    
+    Returns:
+        Dictionary with complete pipeline results including document info, graph summary,
+        Decision Atoms, draft (if generated), and processing timings
+    """
     print("=" * 80)
     print("🔵 TEST UPLOAD ENDPOINT CALLED")
     print(f"   File: {file.filename}")
     print(f"   Size: {file.size if hasattr(file, 'size') else 'unknown'}")
     print(f"   Content Type: {file.content_type}")
-    logger.info(f"TEST UPLOAD CALLED - File: {file.filename}")
+    print(f"   Matter ID: {matter_id or 'auto-generated'}")
+    logger.info("=" * 80)
+    logger.info(f"TEST UPLOAD CALLED - File: {file.filename}, Matter ID: {matter_id or 'auto-generated'}")
     
-    content = await file.read()
-    print(f"   Read {len(content)} bytes")
+    if not PIPELINE_AVAILABLE:
+        raise HTTPException(
+            status_code=500,
+            detail="Pipeline function not available. Could not import test_document_pipeline from test_any_document.py"
+        )
     
-    return {
-        "message": "Test upload successful!",
-        "filename": file.filename,
-        "size": len(content),
-        "content_type": file.content_type
-    }
+    try:
+        test_tenant_id = "default"
+        
+        logger.info(f"=== TEST DOCUMENT UPLOAD STARTED ===")
+        logger.info(f"File: {file.filename}, Size: {file.size if hasattr(file, 'size') else 'unknown'} bytes")
+        logger.info(f"Matter ID: {matter_id or 'auto-generated'}, Tenant: {test_tenant_id}")
+        
+        # Step 1: Save uploaded file temporarily
+        logger.info(f"Saving uploaded file to temporary location")
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
+            content = await file.read()
+            tmp_file.write(content)
+            tmp_file_path = tmp_file.name
+        logger.info(f"File saved to: {tmp_file_path} ({len(content)} bytes)")
+        print(f"   ✅ File saved: {len(content)} bytes")
+        
+        try:
+            # Step 2: Run complete pipeline using test_document_pipeline function
+            logger.info(f"Running complete document processing pipeline...")
+            print(f"   🔄 Running pipeline (ingestion → graph building → draft generation)...")
+            
+            # Run the complete pipeline - this handles everything in one go
+            pipeline_results = test_document_pipeline(
+                document_path=tmp_file_path,
+                matter_id=matter_id,
+                tenant_id=test_tenant_id,
+                progress_tracker=None  # Could add progress tracking later
+            )
+            
+            # Extract results from pipeline output
+            success = pipeline_results.get("success", False)
+            stages = pipeline_results.get("stages", {})
+            timings = pipeline_results.get("timings", {})
+            
+            # Get document info from ingestion stage
+            ingestion_stage = stages.get("ingestion", {})
+            document_id = ingestion_stage.get("document_id", "unknown")
+            document_title = ingestion_stage.get("title", file.filename)
+            document_type = ingestion_stage.get("document_type", "unknown")
+            
+            # Get graph building results
+            graph_stage = stages.get("graph_building", {})
+            decision_atoms_count = graph_stage.get("decision_atoms_created", 0)
+            nodes_created = graph_stage.get("nodes_created", 0)
+            edges_created = graph_stage.get("edges_created", 0)
+            clauses_created = graph_stage.get("clauses_created", 0)
+            decision_atoms = graph_stage.get("decision_atoms", [])
+            
+            # Get draft generation results (if available)
+            draft_stage = stages.get("draft_generation", {})
+            draft_generated = draft_stage.get("status") == "success"
+            draft_file = draft_stage.get("draft_file")
+            
+            # Get CSV export results (if available)
+            csv_stage = stages.get("csv_export", {})
+            csv_file = csv_stage.get("csv_file")
+            
+            # Determine final matter_id (might have been auto-generated)
+            final_matter_id = pipeline_results.get("matter_id", matter_id or "test-matter")
+            
+            logger.info(f"=== PIPELINE COMPLETE ===")
+            logger.info(f"Success: {success}")
+            logger.info(f"Document: {document_title} ({document_type})")
+            logger.info(f"Decision Atoms: {decision_atoms_count}")
+            logger.info(f"Nodes: {nodes_created}, Edges: {edges_created}, Clauses: {clauses_created}")
+            
+            if not success:
+                error_msg = pipeline_results.get("error", "Unknown error")
+                logger.error(f"Pipeline failed: {error_msg}")
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Pipeline processing failed: {error_msg}"
+                )
+            
+            # Build response
+            response = {
+                "message": "Document processed successfully through complete pipeline!",
+                "status": "complete",
+                "success": success,
+                "document": {
+                    "document_id": document_id,
+                    "title": document_title,
+                    "document_type": document_type,
+                    "matter_id": final_matter_id
+                },
+                "processing_results": {
+                    "decision_atoms_extracted": decision_atoms_count,
+                    "nodes_created": nodes_created,
+                    "edges_created": edges_created,
+                    "clauses_created": clauses_created,
+                    "decision_atoms": decision_atoms[:20] if decision_atoms else []  # Include first 20 atoms
+                },
+                "draft": {
+                    "generated": draft_generated,
+                    "file": draft_file
+                } if draft_generated else None,
+                "csv_export": {
+                    "file": csv_file
+                } if csv_file else None,
+                "timings": {
+                    "ingestion": timings.get("ingestion", 0),
+                    "graph_building": timings.get("graph_building", 0),
+                    "draft_generation": timings.get("draft_generation", 0),
+                    "csv_export": timings.get("csv_export", 0),
+                    "total": timings.get("total", 0)
+                },
+                "file_info": {
+                    "filename": file.filename,
+                    "size": len(content),
+                    "content_type": file.content_type
+                },
+                "next_steps": [
+                    f"Document is now in the knowledge graph (matter: {final_matter_id})",
+                    f"View Decision Atoms at: /matters/{final_matter_id}/deal_facts",
+                    f"View knowledge graph at: /matters/{final_matter_id}/knowledge_graph",
+                    f"List documents at: /matters/{final_matter_id}/documents"
+                ]
+            }
+            
+            print(f"   ✅ Pipeline complete: {decision_atoms_count} Decision Atoms, {nodes_created} nodes")
+            return response
+            
+        finally:
+            # Clean up temporary file
+            if os.path.exists(tmp_file_path):
+                logger.info(f"Cleaning up temporary file: {tmp_file_path}")
+                os.unlink(tmp_file_path)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in test upload: {e}", exc_info=True)
+        print(f"   ❌ Error: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error processing document: {str(e)}"
+        )
 
 
 # ============================================================================
@@ -306,7 +508,7 @@ async def test_upload_endpoint(file: UploadFile = File(...)):
 @app.post("/matters", response_model=Dict[str, Any],
     dependencies=[Depends(require_permission("matter.create"))])
 async def create_matter(
-    request: CreateMatterRequest,
+    request: CreateMatterRequest = Body(..., embed=False),
     user_context: dict = Depends(get_authenticated_user)
 ):
     """

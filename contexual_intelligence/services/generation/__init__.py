@@ -6,8 +6,8 @@ This module provides generation services:
 - Embedding service: Text embedding generation for vector search
 """
 
-from contexual_intelligence.services.generation.llm_service import LLMService
-from contexual_intelligence.services.generation.embedding_service import EmbeddingService
+from services.generation.llm_service import LLMService
+from services.generation.embedding_service import EmbeddingService
 
 __all__ = [
     "LLMService",

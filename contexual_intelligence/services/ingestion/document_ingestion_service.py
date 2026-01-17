@@ -19,9 +19,9 @@ from datetime import datetime
 import uuid
 import logging
 import re
-from contexual_intelligence.config.schemas import Document, DocumentType
-from contexual_intelligence.services.generation.llm_service import LLMService
-from contexual_intelligence.config.settings import (
+from config.schemas import Document, DocumentType
+from services.generation.llm_service import LLMService
+from config.settings import (
     LLM_PROVIDER, 
     ENABLE_OCR_CORRECTION, 
     ENABLE_LLM_OCR_CORRECTION,
@@ -34,7 +34,7 @@ from contexual_intelligence.config.settings import (
     OCR_LANGUAGES,
     OCR_GPU
 )
-from contexual_intelligence.services.ingestion.tracing_utils import disable_tracing, disable_instrumentation
+from services.ingestion.tracing_utils import disable_tracing, disable_instrumentation
 
 # Try importing PyMuPDF (fitz) - fastest PDF library
 try:
@@ -70,7 +70,7 @@ except ImportError:
 
 # OCR Preprocessing
 try:
-    from contexual_intelligence.services.ingestion.ocr_preprocessor import OCRPreprocessor
+    from services.ingestion.ocr_preprocessor import OCRPreprocessor
     HAS_OCR_PREPROCESSOR = True
 except ImportError:
     HAS_OCR_PREPROCESSOR = False

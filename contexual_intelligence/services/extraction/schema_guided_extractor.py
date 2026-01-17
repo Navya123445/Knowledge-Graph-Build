@@ -14,11 +14,11 @@ from typing import Dict, Any, List, Optional, TYPE_CHECKING
 
 # Lazy imports to avoid circular dependencies
 if TYPE_CHECKING:
-    from contexual_intelligence.services.learning.schema_service import SchemaService, ExtractionSchema, EntityType
+    from services.learning.schema_service import SchemaService, ExtractionSchema, EntityType
 
-from contexual_intelligence.services.extraction.decision_atom_extractor import DecisionAtomExtractor
-from contexual_intelligence.services.generation.llm_service import LLMService
-from contexual_intelligence.services.learning.reference_document_service import ReferenceDocumentService
+from services.extraction.decision_atom_extractor import DecisionAtomExtractor
+from services.generation.llm_service import LLMService
+from services.learning.reference_document_service import ReferenceDocumentService
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ class SchemaGuidedExtractor:
         """
         # Lazy import to avoid circular dependencies
         if schema_service is None:
-            from contexual_intelligence.services.learning.schema_service import SchemaService
+            from services.learning.schema_service import SchemaService
             schema_service = SchemaService()
         self.schema_service = schema_service
         self.decision_atom_extractor = decision_atom_extractor or DecisionAtomExtractor()

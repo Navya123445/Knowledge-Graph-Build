@@ -284,7 +284,7 @@ class ReferenceDocumentService:
         if file_path.suffix.lower() == '.pdf':
             # Parse PDF using document ingestion service
             try:
-                from contexual_intelligence.services.ingestion.document_ingestion_service import DocumentIngestionService
+                from services.ingestion.document_ingestion_service import DocumentIngestionService
                 ingestion_service = DocumentIngestionService()
                 content, metadata = ingestion_service._parse_pdf(str(file_path))
                 return content
