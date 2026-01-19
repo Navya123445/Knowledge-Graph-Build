@@ -340,29 +340,193 @@ USE_SCHEMA_GUIDED_EXTRACTION=true  # Set to false to disable
 
 ## Starting Services
 
+This section covers all Docker containers and services needed for the pipeline. Some are **required** for basic testing, while others are **optional** for advanced features.
+
+### What Do You Need?
+
+**For Basic Pipeline Testing (`test_any_document.py`):**
+- ✅ **Neo4j** (Required) - Only this container is needed
+
+**For API Server with Authentication:**
+- ✅ **Neo4j** (Required)
+- ✅ **PostgreSQL** (Required for authentication)
+- ✅ **Redis** (Required for sessions/caching)
+- ⚪ **PgAdmin** (Optional - database management UI)
+- ⚪ **Redis Commander** (Optional - cache management UI)
+
+**For Multi-Tenant Features:**
+- ✅ All containers above
+
+### Container Overview
+
+| Container | Status | Purpose | Required For |
+|-----------|--------|---------|--------------|
+| **Neo4j** (`legal_graph_db`) | **Required** | Graph database for knowledge graph storage | Basic pipeline testing |
+| **PostgreSQL** (`postgres_multi_tenant`) | Optional | Relational database for multi-tenant features | API authentication, multi-tenant features |
+| **Redis** (`redis-cache`) | Optional | Caching layer | API performance, session management |
+| **PgAdmin** (`pgadmin-ui`) | Optional | PostgreSQL admin UI | Database management |
+| **Redis Commander** (`redis-commander-ui`) | Optional | Redis admin UI | Cache management |
+
+---
+
 ### Service 1: Neo4j (Required)
 
-Neo4j must be running before processing documents.
+**Container Name:** `legal_graph_db`  
+**Image:** `neo4j:5.12.0`
+
+Neo4j is **required** for storing the knowledge graph. It must be running before processing documents.
 
 ```bash
 # Navigate to Neo4j directory
 cd qlaws-graph
 
-# Start Neo4j
+# Start Neo4j container
 docker compose up -d
 
 # Check status
 docker ps | grep neo4j
+# or
+docker ps | grep legal_graph_db
 
 # View logs (if needed)
 docker compose logs neo4j
+
+# Stop Neo4j (if needed)
+docker compose down
 ```
 
 **Access Neo4j Browser:** http://localhost:7474
 
-### Service 2: API Server (Optional)
+**Connection Details:**
+- **Browser UI:** http://localhost:7474
+- **Bolt Protocol:** `bolt://localhost:7687`
+- **Username:** `neo4j`
+- **Password:** `legaltech123`
 
-The FastAPI server provides REST endpoints for document processing.
+**Container Details:**
+- **Ports:** 
+  - `7474:7474` (HTTP Browser UI)
+  - `7687:7687` (Bolt Protocol for Python app)
+- **Volumes:** 
+  - `./data:/data` (database files)
+  - `./logs:/logs` (log files)
+- **Features:** APOC library enabled for data transformation
+
+**Note:** On first login, you may be prompted to change the password. You can keep `legaltech123` for development.
+
+---
+
+### Service 2: Multi-Tenant Services (Optional)
+
+**When to use:** Only needed if you're using the FastAPI server with authentication or multi-tenant features.
+
+These services include PostgreSQL, Redis, and their admin UIs.
+
+#### 2.1 Start All Multi-Tenant Containers
+
+```bash
+# Navigate to multi-tenant directory
+cd qlaws-mulit-tenant_v2
+
+# Start all services (PostgreSQL, Redis, PgAdmin, Redis Commander)
+docker compose up -d
+
+# Check status
+docker ps | grep -E "postgres|redis|pgadmin|redis-commander"
+
+# View logs (if needed)
+docker compose logs
+
+# Stop all services (if needed)
+docker compose down
+```
+
+#### 2.2 PostgreSQL Database
+
+**Container Name:** `postgres_multi_tenant`  
+**Image:** `postgres:16-alpine`
+
+**Purpose:** Stores multi-tenant data, user accounts, and API authentication information.
+
+**Connection Details:**
+- **Host:** `localhost`
+- **Port:** `5432`
+- **Database:** `qlaws_db`
+- **Username:** `qlaws_app`
+- **Password:** `app_password`
+
+**Update `.env` file** to match these credentials:
+```env
+DATABASE_HOST=localhost
+DATABASE_PORT=5432
+DATABASE_NAME=qlaws_db
+DATABASE_USER=qlaws_app
+DATABASE_PASSWORD=app_password
+```
+
+#### 2.3 PgAdmin (PostgreSQL Admin UI)
+
+**Container Name:** `pgadmin-ui`  
+**Image:** `dpage/pgadmin4:latest`
+
+**Purpose:** Web-based interface for managing PostgreSQL database.
+
+**Access:**
+- **URL:** http://localhost:5050
+- **Email:** `admin@example.com`
+- **Password:** `adminpassword`
+
+**To connect to PostgreSQL from PgAdmin:**
+1. Login to PgAdmin
+2. Right-click "Servers" → "Register" → "Server"
+3. **General Tab:**
+   - Name: `QLaws PostgreSQL`
+4. **Connection Tab:**
+   - Host: `postgres` (use container name, not localhost)
+   - Port: `5432`
+   - Database: `qlaws_db`
+   - Username: `qlaws_app`
+   - Password: `app_password`
+
+#### 2.4 Redis Cache
+
+**Container Name:** `redis-cache`  
+**Image:** `redis:latest`
+
+**Purpose:** Caching layer for improved API performance and session management.
+
+**Connection Details:**
+- **Host:** `localhost`
+- **Port:** `6379`
+- **No password** (default configuration)
+
+**Update `.env` file:**
+```env
+REDIS_URL=redis://localhost:6379/0
+```
+
+#### 2.5 Redis Commander (Redis Admin UI)
+
+**Container Name:** `redis-commander-ui`  
+**Image:** `rediscommander/redis-commander:latest`
+
+**Purpose:** Web-based interface for managing Redis cache.
+
+**Access:**
+- **URL:** http://localhost:8091
+
+**Features:**
+- View all Redis keys
+- Monitor cache performance
+- Manage cache data
+
+---
+
+### Service 3: API Server (Optional)
+
+The FastAPI server provides REST endpoints for document processing. This runs as a Python process (not a Docker container).
+
+**When to use:** If you want to use the REST API instead of running `test_any_document.py` directly.
 
 ```bash
 # From root directory (ontology_multi_tenant/)
@@ -377,27 +541,139 @@ uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
 - **Interactive Docs:** http://localhost:8000/docs
 - **Health Check:** http://localhost:8000/health
 
-**Note:** The API server is optional. You can use `test_any_document.py` directly without the API.
+**Note:** 
+- The API server is optional. You can use `test_any_document.py` directly without the API.
+- If using the API with authentication, make sure PostgreSQL and Redis are running first.
 
-### Service 3: PostgreSQL & Redis (Optional)
+---
 
-These are only needed for multi-tenant features and API authentication.
+### Container Management Commands
+
+#### View All Running Containers
 
 ```bash
-# Navigate to multi-tenant directory
-cd qlaws-mulit-tenant_v2
+# List all containers
+docker ps
 
-# Start PostgreSQL and Redis
-docker compose up -d
+# List containers with specific names
+docker ps | grep -E "legal_graph|postgres|redis|pgadmin"
 
-# Verify services
-docker ps | grep -E "postgres|redis"
+# List all containers (including stopped)
+docker ps -a
 ```
 
-**Access:**
-- PostgreSQL: `localhost:5432`
-- Redis: `localhost:6379`
-- PgAdmin: http://localhost:5050
+#### Stop Containers
+
+```bash
+# Stop Neo4j
+cd qlaws-graph
+docker compose down
+
+# Stop Multi-Tenant services
+cd qlaws-mulit-tenant_v2
+docker compose down
+
+# Stop all containers
+docker stop $(docker ps -q)
+```
+
+#### Restart Containers
+
+```bash
+# Restart Neo4j
+cd qlaws-graph
+docker compose restart
+
+# Restart Multi-Tenant services
+cd qlaws-mulit-tenant_v2
+docker compose restart
+```
+
+#### View Container Logs
+
+```bash
+# Neo4j logs
+cd qlaws-graph
+docker compose logs neo4j
+docker compose logs -f neo4j  # Follow logs
+
+# PostgreSQL logs
+cd qlaws-mulit-tenant_v2
+docker compose logs postgres
+
+# Redis logs
+docker compose logs redis-cache
+
+# All multi-tenant logs
+docker compose logs
+```
+
+#### Remove Containers and Data
+
+**⚠️ Warning:** This will delete all data in the containers!
+
+```bash
+# Stop and remove Neo4j (keeps data volumes)
+cd qlaws-graph
+docker compose down
+
+# Stop and remove Neo4j (removes data volumes)
+docker compose down -v
+
+# Stop and remove Multi-Tenant services (keeps data volumes)
+cd qlaws-mulit-tenant_v2
+docker compose down
+
+# Stop and remove Multi-Tenant services (removes data volumes)
+docker compose down -v
+```
+
+---
+
+### Quick Start: All Services
+
+If you need all services running:
+
+```bash
+# 1. Start Neo4j (Required)
+cd qlaws-graph
+docker compose up -d
+cd ..
+
+# 2. Start Multi-Tenant services (Optional)
+cd qlaws-mulit-tenant_v2
+docker compose up -d
+cd ..
+
+# 3. Verify all containers are running
+docker ps
+
+# Expected output should show:
+# - legal_graph_db (Neo4j)
+# - postgres_multi_tenant (PostgreSQL)
+# - redis-cache (Redis)
+# - pgadmin-ui (PgAdmin)
+# - redis-commander-ui (Redis Commander)
+```
+
+---
+
+### Container Resource Usage
+
+Based on typical usage:
+
+| Container | CPU Usage | Memory Usage | Disk I/O |
+|-----------|-----------|--------------|----------|
+| Neo4j | ~0.5-1% | ~1-2 GB | Low |
+| PostgreSQL | ~0.1-0.5% | ~300-500 MB | Low |
+| Redis | ~0.01-0.1% | ~50-100 MB | Very Low |
+| PgAdmin | ~0.1% | ~100-200 MB | Very Low |
+| Redis Commander | ~0.01% | ~50-100 MB | Very Low |
+
+**Total Resource Requirements:**
+- **Minimum:** 2 GB RAM (Neo4j only)
+- **Recommended:** 4-8 GB RAM (all services)
+- **Disk Space:** ~5-10 GB for data volumes
 
 ---
 
@@ -491,8 +767,14 @@ Schema-guided extraction disabled - using generic extraction only
 ### Essential Commands
 
 ```bash
-# Start Neo4j
+# Start Neo4j (Required)
 cd qlaws-graph && docker compose up -d && cd ..
+
+# Start Multi-Tenant services (Optional - for API authentication)
+cd qlaws-mulit-tenant_v2 && docker compose up -d && cd ..
+
+# Check container status
+docker ps
 
 # Generate schema from reference SPAs
 python setup_few_shot_learning.py --spa_dir 40_SPAs
@@ -500,8 +782,31 @@ python setup_few_shot_learning.py --spa_dir 40_SPAs
 # Test document processing
 python test_any_document.py "test_docs/Document.pdf"
 
-# Start API server
+# Start API server (Optional)
 cd contexual_intelligence && uvicorn api.main:app --reload --port 8000
+```
+
+### Container Management Commands
+
+```bash
+# View all running containers
+docker ps
+
+# View Neo4j logs
+cd qlaws-graph && docker compose logs neo4j
+
+# View Multi-Tenant logs
+cd qlaws-mulit-tenant_v2 && docker compose logs
+
+# Stop Neo4j
+cd qlaws-graph && docker compose down
+
+# Stop Multi-Tenant services
+cd qlaws-mulit-tenant_v2 && docker compose down
+
+# Restart all containers
+cd qlaws-graph && docker compose restart && cd ..
+cd qlaws-mulit-tenant_v2 && docker compose restart && cd ..
 ```
 
 ### File Locations
@@ -586,10 +891,18 @@ cd Ontology_schema_complete
 git checkout ontology_multi_tenant
 cd ontology_multi_tenant
 
-# Start Neo4j
+# Start Neo4j (Required)
 cd qlaws-graph
 docker compose up -d
 cd ..
+
+# Optional: Start Multi-Tenant services (only if using API with authentication)
+cd qlaws-mulit-tenant_v2
+docker compose up -d
+cd ..
+
+# Verify containers are running
+docker ps
 
 # Setup Python environment
 python -m venv venv
@@ -601,6 +914,7 @@ pip install -r requirements.txt
 
 # Configure environment
 # Edit .env file and add OPENAI_API_KEY
+# If using Multi-Tenant services, also configure DATABASE_* and REDIS_URL
 ```
 
 ### 2. Generate Schema (One-time, or when reference SPAs change)

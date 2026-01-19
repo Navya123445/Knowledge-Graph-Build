@@ -1,0 +1,365 @@
+# STOCK PURCHASE AGREEMENT
+
+This STOCK PURCHASE AGREEMENT (this "Agreement") is made and entered into as of the ___ day of ____________, 20__ (the "Signing Date"),
+
+**BY AND BETWEEN:**
+
+**Alan Browne** (the "Seller"), an individual with full capacity to enter into this Agreement;
+
+**AND**
+
+**Beacon Capital Fund II** (the "Buyer"), a fund duly organized and validly existing under the laws of [to be determined];
+
+**AND**
+
+**Atlas Diagnos8cs Ltd** (the "Target Company"), a company duly organized and validly existing under the laws of [to be determined].
+
+---
+
+## RECITALS
+
+WHEREAS, the Seller is the legal and beneficial owner of 200,000 shares (the "Shares") in the Target Company;
+
+WHEREAS, the Buyer desires to purchase from the Seller, and the Seller desires to sell to the Buyer, all of the Shares in the Target Company on the terms and subject to the conditions set forth in this Agreement;
+
+WHEREAS, the business conducted by Atlas Diagnos8cs Ltd (the "Business") involves the development and sale of the Products;
+
+NOW, THEREFORE, in consideration of the mutual covenants and agreements contained herein, the parties hereto agree as follows:
+
+---
+
+## 1. DEFINITIONS, CONSTRUCTION AND INTERPRETATION
+
+### 1.1 Definitions
+
+In this Agreement, unless the context otherwise requires, the following terms shall have the meanings set forth below:
+
+- **"AccountingExpert"** means an expert from a reputable international accounting firm, that is not currently performing auditing or other services to any of the Parties or their Affiliates, either jointly appointed by the Parties or, failing agreement within ten (10) Business Days, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **"ApplicableLaw"** means the law applicable to this Agreement.
+
+- **"Business"** means the development and sale of the Products.
+
+- **"BusinessDay"** means a day other than a Saturday, Sunday or public holiday.
+
+- **"CarveOutCommittee"** means the joint committee established by the Parties to oversee and coordinate the Carve-Out, consisting of equal representatives appointed by Seller and Buyer.
+
+- **"CarveOutExpert"** means an expert in carve-out matters from a reputable international firm, jointly appointed by the Parties or, failing agreement, appointed by the chairman of the Stockholm Chamber of Commerce.
+
+- **"CarveOutStepPlan"** means the detailed plan set forth in Schedule 8.1.1 identifying the actions required to effectuate the Carve-Out.
+
+- **"Deposit"** means Buyer to pay 14% deposit (€310,000) into escrow within 5 business days of signing this term sheet.
+
+- **"DisclosedInformation"** means the material made available in Schedule 1.1DI.
+
+- **"EffectiveTime"** means 12:01 am Closing Date.
+
+- **"Encumbrance"** means any encumbrance including mortgage, charge, pledge, lien.
+
+- **"FairlyDisclosed"** means having disclosed in writing in such a manner and with sufficient detail and in such context so that, on a review of the relevant documentation by the recipient together with its professional third party advisors, such recipient would be in a position to make a reasonable assessment of the nature, scope and consequences of the matter disclosed.
+
+- **"Knowledge"** means to the Seller's Knowledge, meaning the actual knowledge of the key members of the Seller's management team after reasonable inquiry.
+
+- **"LongStopDate"** means the date falling twelve (12) months after the Signing Date, or such later date as the Parties may agree in writing.
+
+- **"Mechanics"** means Completion will take place upon delivery by Seller of duly executed stock transfer forms and share certificates.
+
+- **"OrdinaryCourse"** means in the ordinary course of business consistent with past practice.
+
+- **"OrdinaryCourseOfBusiness"** means the ordinary course of business as implicitly referenced throughout this Agreement.
+
+- **"Price"** means EUR 3,100,000 for 200,000 Shares, payable in immediately available funds at Completion.
+
+- **"SigningDate"** means the date of execution of this Agreement.
+
+---
+
+## 2. PURCHASE AND SALE
+
+### 2.1 Sale and Purchase of Shares
+
+Subject to the terms and conditions of this Agreement, the Seller hereby agrees to sell, assign, transfer, convey and deliver to the Buyer, and the Buyer agrees to purchase from the Seller, all of the Seller's right, title and interest in and to 200,000 shares (the "Shares") of Atlas Diagnos8cs Ltd, representing the entire issued share capital of the Target Company.
+
+### 2.2 Purchase Price
+
+The purchase price for the Shares shall be EUR 3,100,000 (the "Purchase Price").
+
+### 2.3 Payment of Purchase Price
+
+The Purchase Price shall be paid by the Buyer to the Seller in immediately available funds at the Closing (as defined below), subject to the deposit provisions set forth in Section 3.
+
+### 2.4 Closing
+
+The closing of the purchase and sale of the Shares (the "Closing") shall take place at such time and place as the Parties may agree, but in any event upon delivery by Seller of duly executed stock transfer forms and share certificates evidencing the Shares to the Buyer, together with all other documents required to be delivered pursuant to this Agreement.
+
+---
+
+## 3. PURCHASE PRICE AND PAYMENT
+
+### 3.1 Purchase Price
+
+The base purchase price for the Shares shall be EUR 3,100,000 (three million one hundred thousand euros).
+
+### 3.2 Deposit
+
+The Buyer shall pay a deposit of EUR 310,000 (three hundred ten thousand euros), representing 14% of the Purchase Price, into escrow within five (5) Business Days of the Signing Date.
+
+### 3.3 Payment of Balance
+
+The balance of the Purchase Price, being EUR 2,790,000 (two million seven hundred ninety thousand euros), shall be paid by the Buyer to the Seller in immediately available funds at Closing.
+
+### 3.4 Payment Method
+
+All payments under this Agreement shall be made by wire transfer of immediately available funds to such bank account as the Seller shall designate in writing.
+
+---
+
+## 4. CONDITIONS PRECEDENT
+
+The obligations of the Buyer to consummate the transactions contemplated by this Agreement are subject to the satisfaction or waiver on or prior to the Closing of the following conditions:
+
+### 4.1 Delivery of Documents
+
+Completion will take place upon delivery by Seller of duly executed stock transfer forms and share certificates evidencing the Shares.
+
+### 4.2 Due Diligence
+
+The Buyer shall have completed its due diligence review of the Target Company and the Business to its satisfaction.
+
+### 4.3 Execution of Definitive Agreement
+
+This Agreement is subject to execution of this definitive Share Purchase Agreement.
+
+---
+
+## 5. CLOSING
+
+### 5.1 Closing Date and Place
+
+The Closing shall take place at such time and place as the Parties may agree, but in any event no later than the Long Stop Date.
+
+### 5.2 Deliveries by Seller
+
+At Closing, the Seller shall deliver to the Buyer:
+
+(a) duly executed stock transfer forms and share certificates evidencing the Shares;
+
+(b) all necessary resignations, consents, waivers, and approvals required to transfer the Shares to the Buyer;
+
+(c) such other documents as reasonably requested by the Buyer to effectuate the transfer of the Shares.
+
+### 5.3 Deliveries by Buyer
+
+At Closing, the Buyer shall deliver to the Seller:
+
+(a) the balance of the Purchase Price in immediately available funds;
+
+(b) such other documents as reasonably requested by the Seller to effectuate the transfer of the Shares.
+
+---
+
+## 6. REPRESENTATIONS AND WARRANTIES
+
+### 6.1 Representations and Warranties of the Seller
+
+The Seller represents and warrants to the Buyer as of the Signing Date and as of the Closing Date that:
+
+(a) The Seller has full power and authority to enter into this Agreement and to sell the Shares;
+
+(b) The Seller is the sole legal and beneficial owner of the Shares, free and clear of any Encumbrances;
+
+(c) The execution and delivery of this Agreement by the Seller and the performance of its obligations hereunder have been duly authorized by all necessary action;
+
+(d) The Shares constitute all of the issued share capital of Atlas Diagnos8cs Ltd;
+
+(e) To the Seller's Knowledge, the Business is conducted in the Ordinary Course consistent with past practice;
+
+(f) The Seller has disclosed in writing all material information relating to the Business and the Shares in the Disclosed Information;
+
+(g) The Seller has capacity to indemnify Buyer for any breach of selling warranties.
+
+### 6.2 Representations and Warranties of the Buyer
+
+The Buyer represents and warrants to the Seller as of the Signing Date and as of the Closing Date that:
+
+(a) The Buyer has full power and authority to enter into this Agreement and to perform its obligations hereunder;
+
+(b) The execution and delivery of this Agreement by the Buyer and the performance of its obligations hereunder have been duly authorized by all necessary action;
+
+(c) The Buyer has sufficient funds available to pay the Purchase Price in accordance with this Agreement.
+
+---
+
+## 7. COVENANTS
+
+### 7.1 Pre-Closing Covenants
+
+The Seller covenants that, between the Signing Date and the Closing Date, it shall:
+
+(a) Conduct the Business in the Ordinary Course consistent with past practice;
+
+(b) Not enter into any material contracts or commitments outside the Ordinary Course without the prior written consent of the Buyer;
+
+(c) Provide the Buyer and its representatives with reasonable access to the Business and the Target Company's books, records, and personnel for due diligence purposes.
+
+### 7.2 Post-Closing Covenants
+
+(a) The Seller agrees not to compete with the Business or solicit key employees of the Target Company for a period of [to be determined] following Closing.
+
+(b) The Parties shall cooperate in good faith to effectuate any necessary transitional arrangements.
+
+### 7.3 Confidentiality
+
+Each Party agrees to keep confidential all information received from the other Party in connection with the negotiation and performance of this Agreement, except as required by law or agreed in writing.
+
+---
+
+## 8. CONDITIONS PRECEDENT
+
+The obligations of the Buyer to consummate the transactions contemplated by this Agreement are subject to the satisfaction or waiver on or prior to the Closing of the following conditions:
+
+### 8.1 Completion Condition
+
+Completion will take place upon delivery by Seller of duly executed stock transfer forms and share certificates evidencing the Shares.
+
+### 8.2 Due Diligence Condition
+
+The Buyer shall have completed its due diligence review of the Target Company and the Business to its satisfaction.
+
+### 8.3 Execution of Definitive Agreement
+
+This Agreement is subject to execution of this definitive Share Purchase Agreement.
+
+---
+
+## 9. TAX MATTERS
+
+### 9.1 Tax Covenant
+
+The Seller shall be responsible for all pre-Closing tax liabilities of the Target Company and shall indemnify the Buyer for any such liabilities.
+
+### 9.2 Tax Returns and Refunds
+
+The Seller shall prepare and file all tax returns for periods ending on or before the Closing Date. The Buyer shall be responsible for all tax filings and liabilities arising after the Closing Date.
+
+### 9.3 Cooperation
+
+The Parties agree to cooperate and provide each other with information reasonably requested in connection with tax matters relating to the Target Company.
+
+---
+
+## 10. INDEMNIFICATION
+
+### 10.1 Indemnification by Seller
+
+The Seller shall indemnify and hold harmless the Buyer from and against any and all Losses arising out of or resulting from:
+
+(a) Any breach of the Seller's representations, warranties, covenants or agreements contained in this Agreement;
+
+(b) Any pre-Closing tax liabilities of the Target Company;
+
+(c) Any other liabilities or obligations of the Target Company arising prior to the Closing.
+
+### 10.2 Indemnification Cap
+
+The indemnification cap shall be [to be determined].
+
+### 10.3 Basket Threshold
+
+The basket threshold shall be [to be determined].
+
+### 10.4 Survival Periods
+
+General warranties shall survive for [to be determined] months following Closing.
+
+Fundamental warranties shall survive for [to be determined] months following Closing.
+
+### 10.5 Notice of Claims
+
+The Buyer shall notify the Seller promptly in writing of any claim for indemnification.
+
+---
+
+## 11. GENERAL PROVISIONS
+
+### 11.1 Exclusivity
+
+The Seller agrees that for a period of [to be determined] following the Signing Date, it shall not, directly or indirectly, solicit, initiate or encourage any inquiries, proposals or offers from any person other than the Buyer relating to the sale of the Shares or the Business.
+
+### 11.2 Confidentiality
+
+All terms of this Agreement and any information exchanged between the Parties in connection with the negotiation and performance of this Agreement shall be kept confidential by the Parties, except as required by law or agreed in writing.
+
+### 11.3 Notices
+
+All notices, requests, demands and other communications under this Agreement shall be in writing and shall be deemed to have been duly given when delivered personally, sent by email (with confirmation of receipt), or sent by certified mail, postage prepaid, to the addresses of the Parties set forth below or to such other address as a Party may designate by notice to the other Party.
+
+### 11.4 Assignment
+
+Neither Party may assign or transfer any of its rights or obligations under this Agreement without the prior written consent of the other Party, except to an Affiliate or successor entity.
+
+### 11.5 Entire Agreement
+
+This Agreement constitutes the entire agreement between the Parties with respect to the subject matter hereof and supersedes all prior agreements, understandings and negotiations, whether written or oral.
+
+### 11.6 Severability
+
+If any provision of this Agreement is held to be invalid or unenforceable, the remaining provisions shall continue in full force and effect.
+
+### 11.7 Amendments
+
+This Agreement may be amended or modified only by a written instrument signed by both Parties.
+
+---
+
+## 12. GOVERNING LAW AND DISPUTE RESOLUTION
+
+### 12.1 Governing Law
+
+This Agreement shall be governed by and construed in accordance with the laws of Ireland.
+
+### 12.2 Dispute Resolution
+
+Any dispute arising out of or in connection with this Agreement shall be resolved by arbitration in accordance with rules to be agreed by the Parties or, if no agreement is reached, by the courts of Ireland.
+
+---
+
+## SIGNATURES
+
+IN WITNESS WHEREOF, the Parties hereto have caused this Agreement to be executed by their duly authorized representatives as of the date first above written.
+
+---
+
+**SELLER:**  
+Alan Browne
+
+By: ___________________________  
+Name:  
+Title:  
+
+Date: _________________________
+
+---
+
+**BUYER:**  
+Beacon Capital Fund II
+
+By: ___________________________  
+Name:  
+Title:  
+
+Date: _________________________
+
+---
+
+**ATLAS DIAGNOS8CS LTD**
+
+By: ___________________________  
+Name:  
+Title:  
+
+Date: _________________________
+
+---
+
+**[End of Agreement]**
